@@ -197,16 +197,52 @@ make test            # go test ./...
 go run ./cmd/hop     # lancer sans installer
 ```
 
+### Architecture
+
+```
+cmd/hop                          point d'entrée : passe les arguments à app
+└── internal/app                 commandes, environnement, assemblage des dépendances
+    ├── internal/ui              interface (Bubble Tea)
+    ├── internal/manage          ajout / édition / suppression « tout ou rien »
+    │   └── internal/inventory   arbre cluster › hôtes, recherche
+    │       └── internal/sshconfig   lecture et réécriture sans perte de ~/.ssh/config
+    ├── internal/remote          ssh, docker ps / exec / logs  (→ docker)
+    ├── internal/probe           ping TCP
+    ├── internal/session         onglets tmux
+    ├── internal/docker          lecture de docker ps, cache
+    ├── internal/state           état local
+    └── internal/clipboard       presse-papiers
+```
+
+`cmd/hop` ne fait que passer les arguments à `internal/app`, seul endroit où les paquets
+sont branchés entre eux. Les paquets de base ne dépendent d'aucun autre paquet du projet.
+
 | Paquet | Rôle |
 |---|---|
-| `internal/sshconfig` | lecture et réécriture sans perte de `ssh_config` (`Include`, sauvegardes, écriture atomique) |
+| `internal/app` | commandes (`cli.go`), environnement, lancement dans tmux, assemblage des dépendances, `hop check` |
+| `internal/ui` | interface Bubble Tea v2 / Lip Gloss v2 (détail ci-dessous) |
+| `internal/manage` | ajout, édition, suppression « tout ou rien » : hôtes, clusters, placement dans les clusters, validation |
 | `internal/inventory` | arbre cluster › hôtes, déduction des clusters, recherche |
-| `internal/manage` | ajout, édition, suppression « tout ou rien » |
-| `internal/probe` | ping TCP |
-| `internal/remote` | ssh, ControlMaster, `docker ps` / `exec` / `logs` |
+| `internal/sshconfig` | lecture et réécriture sans perte de `ssh_config` (`Include`, commentaires `# hop:`, sauvegardes, écriture atomique) |
+| `internal/remote` | ssh du système, ControlMaster, `docker ps` / `exec` / `logs` |
 | `internal/docker` | lecture de `docker ps`, regroupement par service ECS, cache |
-| `internal/session` | onglets tmux, configuration et lancement |
+| `internal/probe` | ping TCP |
+| `internal/session` | onglets tmux : client, lancement, configuration, script de session |
 | `internal/state` | état local (dernières connexions, clusters repliés) |
-| `internal/ui` | interface Bubble Tea v2 / Lip Gloss v2 |
+| `internal/clipboard` | presse-papiers du système |
+
+Fichiers de `internal/ui` :
+
+| Fichier | Rôle |
+|---|---|
+| `model.go` | état de l'interface, dépendances (`Deps`), boucle `Update` |
+| `keys.go` · `navigation.go` | clavier (liste, recherche, onglets) · sélection, pliage, déplacements |
+| `ping.go` · `containers.go` · `sessions.go` | ping et filtre · `docker ps`, panneau des conteneurs, exec / logs · connexion et onglets |
+| `forms.go` · `form_input.go` · `form_submit.go` | formulaires : ouverture · saisie · enregistrement |
+| `feedback.go` | messages et presse-papiers |
+| `layout.go` · `chrome.go` | mise en page · en-tête, recherche, filtres, barre de touches |
+| `tree_view.go` · `detail_view.go` · `containers_view.go` · `modal.go` | rendu de l'arbre · du détail · des conteneurs · des fenêtres |
+| `theme.go` · `widgets.go` · `rowstyle.go` · `format.go` | couleurs du prototype · cadres et pastilles · couleurs d'une ligne · mise en forme du texte |
+| `rows.go` | lignes de l'arbre et filtre (logique pure) |
 
 Les tests de `internal/session` utilisent un vrai tmux, sur un socket isolé.

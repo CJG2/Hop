@@ -3,10 +3,11 @@ package ui
 import (
 	"errors"
 
-	tea "charm.land/bubbletea/v2"
 	"os"
 	"strings"
 	"testing"
+
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/remote"

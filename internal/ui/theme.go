@@ -1,8 +1,33 @@
 package ui
 
 import (
+	"fmt"
+	"image/color"
+
 	"charm.land/lipgloss/v2"
 )
+
+// Fonds du prototype.
+var (
+	colBg          = lipgloss.Color("#121316") // fond du terminal
+	colBoxBg       = lipgloss.Color("#0c0d10") // boîtes (conteneurs, nœuds, champs, aperçu)
+	colModalBg     = lipgloss.Color("#181a1f") // fenêtres
+	colSoft        = lipgloss.Color("#1f2937") // sélection atténuée, pastille active, message
+	colToastBorder = lipgloss.Color("#374151")
+	colListBorder  = lipgloss.Color("#3a3f48") // liste quand elle a le focus
+	colOnSelDim    = lipgloss.Color("#0b2530") // texte secondaire sur la sélection cyan
+	colOnSelTag    = lipgloss.Color("#2e1065")
+	colMint        = lipgloss.Color("#a7f3d0")
+	colOnDanger    = lipgloss.Color("#1a0606")
+)
+
+func fg(c color.Color) lipgloss.Style { return lipgloss.NewStyle().Foreground(c) }
+
+// bgSeq renvoie la séquence ANSI qui pose le fond c.
+func bgSeq(c color.Color) string {
+	r, g, b, _ := c.RGBA()
+	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r>>8, g>>8, b>>8)
+}
 
 // Palette du prototype : thème sombre, accent cyan.
 var (
