@@ -244,6 +244,11 @@ func Config(rgb bool) string {
 set -g prefix None
 set -g mouse off
 set -g escape-time 10
+# Touches étendues : si le terminal les gère, Ctrl+chiffre arrive sous un code propre
+# (sinon Ctrl+3 se confond avec Échap et Ctrl+8 avec Retour arrière : les raccourcis
+# Ctrl+1…9 ne se déclenchent alors simplement pas, sans rien casser).
+set -s extended-keys on
+set -as terminal-features ",*:extkeys"
 set -g history-limit 50000
 set -g default-terminal "screen-256color"
 set -g set-titles on
@@ -266,6 +271,7 @@ bind-key -n M-0 select-window -t :=hop
 `)
 	for i := 1; i <= 9; i++ {
 		fmt.Fprintf(&b, "bind-key -n M-%d select-window -t :%d\n", i, i)
+		fmt.Fprintf(&b, "bind-key -n C-%d select-window -t :%d\n", i, i)
 	}
 	b.WriteString(`# Défilement dans l'historique d'une session (q pour sortir).
 bind-key -n S-PPage copy-mode -eu
@@ -286,7 +292,7 @@ set -g status-interval 0
 set -g status-style "bg=#0c0d10,fg=#8b919c"
 set -g status-left ""
 set -g status-right-length 60
-set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},1…9 onglet · Esc ou Ctrl+G revenir à la session,Ctrl+G liste · Ctrl+G puis 1…9 onglet} "
+set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},Ctrl+1…9 onglet · Esc ou Ctrl+G revenir à la session,Ctrl+G liste · Ctrl+1…9 onglet} "
 set -g window-status-separator "#[fg=#2c2f36]│"
 set -g window-status-format "#[fg=#8b919c]#{?#{==:#W,hop}, ◆ hop , #I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#8b919c] #W }"
 set -g window-status-current-format "#[bg=#121316]#[fg=#f3f4f6]#[bold]#{?#{==:#W,hop}, #[fg=#2bb3d9]◆#[fg=#f3f4f6] hop , #[fg=#8b919c]#I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#f3f4f6] #W }#[default]"

@@ -284,3 +284,60 @@ func TestCtrlGKeepsNextKey(t *testing.T) {
 		t.Fatalf("« ls » doit arriver entier dans la session : %q", pane)
 	}
 }
+
+// TestCtrlDigit : Ctrl+2 va à l'onglet 2, et Échap / Retour arrière (que Ctrl+3 et
+// Ctrl+8 imitent sur les terminaux sans touches étendues) arrivent toujours à la session.
+func TestCtrlDigit(t *testing.T) {
+	tm, conf := realTmux(t)
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script absent")
+	}
+	tm.mustRun(t, "-f", conf, "new-session", "-d", "-x", "100", "-y", "30", "-s", Name, "-n", Name, "--", "sleep", "300")
+	for _, w := range []string{"a", "b"} {
+		if err := tm.Open("host:"+w, "host", w, []string{"cat", "-v"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v := tm.mustRun(t, "show-options", "-sv", "extended-keys"); v != "on" {
+		t.Fatalf("extended-keys = %q", v)
+	}
+	client := exec.Command("script", "-q", "/dev/null", "tmux", "-L", tm.Socket, "attach-session", "-t", Name)
+	client.Env = withoutTMUX(os.Environ())
+	stdin, err := client.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stdin.Close(); _ = client.Process.Kill(); _ = client.Wait() })
+	var name string
+	for deadline := time.Now().Add(5 * time.Second); name == "" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		name, _ = tm.run("list-clients", "-F", "#{client_name}")
+	}
+	if name == "" {
+		t.Fatal("client tmux non attaché")
+	}
+	keys := func(k ...string) {
+		for _, key := range k {
+			tm.mustRun(t, "send-keys", "-K", "-c", name, key)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+	tm.mustRun(t, "select-window", "-t", Name+":=hop")
+	keys("C-2")
+	if got := tm.current(t); got != "2 b" {
+		t.Fatalf("Ctrl+2 : %q", got)
+	}
+	keys("C-1")
+	if got := tm.current(t); got != "1 a" {
+		t.Fatalf("Ctrl+1 : %q", got)
+	}
+	keys("x", "Escape", "y", "Enter")
+	if got := tm.current(t); got != "1 a" {
+		t.Fatalf("Échap ne doit pas changer d'onglet : %q", got)
+	}
+	if pane := tm.mustRun(t, "capture-pane", "-p", "-t", Name+":1"); !strings.Contains(pane, "x^[y") {
+		t.Fatalf("Échap doit arriver à la session : %q", pane)
+	}
+}
