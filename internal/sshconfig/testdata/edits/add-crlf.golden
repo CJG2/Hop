@@ -1,0 +1,8 @@
+Host a
+    HostName 10.0.0.1
+
+Host c
+    HostName 10.0.0.3
+
+Host b
+    HostName 10.0.0.2

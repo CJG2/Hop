@@ -1,0 +1,17 @@
+# Config globale
+Include config.d/*
+ServerAliveInterval 30
+
+# deux alias dans le même bloc
+Host web1 web2
+  User www
+  Port 2222
+
+Match host *.internal exec "test -f /tmp/x"
+  ProxyJump bastion
+
+Host *
+    AddKeysToAgent yes
+    UseKeychain yes
+    Include config.d/late # commentaire en fin de ligne
+# dernier commentaire sans saut de ligne final

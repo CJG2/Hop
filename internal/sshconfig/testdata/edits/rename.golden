@@ -1,0 +1,37 @@
+Host VM-OPS-PROD
+    HostName 10.88.7.80
+    User example
+    IdentityFile ~/.ssh/id_rsa_usb
+
+Host ssh-static
+    HostName 10.88.7.71
+    User example
+    Port 22
+    IdentityFile ~/.ssh/id_rsa_usb
+
+Host ssh-nova-prod1
+    HostName 10.200.0.193
+    User ec2-user
+    IdentityFile ~/.ssh/id_rsa_prod
+
+Host ssh-nova-prod2
+    HostName 10.200.0.194
+    User ec2-user
+    IdentityFile ~/.ssh/id_rsa_prod
+
+Host ssh-nova-rec1
+    HostName 10.200.1.209
+    User ec2-user
+    IdentityFile ~/.ssh/id_rsa_recette
+
+Host ssh-nova-rec9
+    HostName 10.200.1.210
+    User ec2-user
+    IdentityFile ~/.ssh/id_rsa_recette
+
+# GitHub perso (clé par défaut)
+Host github.com
+    HostName github.com
+    User git
+    IdentityFile ~/.ssh/id_ed25519
+    IdentitiesOnly yes
