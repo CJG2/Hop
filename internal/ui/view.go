@@ -33,7 +33,7 @@ func (m *Model) render() string {
 	if m.help {
 		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.helpBox())
 	} else {
-		leftW := m.w * 58 / 100
+		leftW := m.leftWidth()
 		rightW := m.w - leftW - 1
 		body = lipgloss.JoinHorizontal(lipgloss.Top,
 			m.panel(m.listLines(leftW-4), leftW),
@@ -41,6 +41,17 @@ func (m *Model) render() string {
 			m.panel(m.detailLines(rightW-4), rightW))
 	}
 	return strings.Join([]string{m.header(), m.searchBox(), body, m.footer()}, "\n")
+}
+
+// leftWidth : l'arbre prend la place dont il a besoin (nom le plus long + colonnes),
+// entre 40 % et 58 % de la largeur ; le reste va au détail et aux conteneurs.
+func (m *Model) leftWidth() int {
+	longest := 0
+	for _, h := range m.inv.Hosts() {
+		longest = max(longest, lipgloss.Width(h.Alias))
+	}
+	need := 4 + 4 + longest + 2 + 16 + 12 + 14 // cadre, pastille, nom, IP, statut, vue
+	return min(max(need, m.w*40/100), m.w*58/100)
 }
 
 // panel encadre des lignes déjà à la bonne largeur intérieure (w-4).
@@ -61,6 +72,9 @@ func (m *Model) panel(lines []string, w int) string {
 func (m *Model) header() string {
 	n, nc := len(m.inv.Hosts()), m.inv.RealClusters()
 	sum := plural(n, "hôte", "hôtes") + " · " + plural(nc, "cluster", "clusters")
+	if n, known := m.ctrCount(m.inv.Hosts()); known {
+		sum += " · " + plural(n, "conteneur", "conteneurs")
+	}
 	if up, down := m.counts(); up+down > 0 {
 		sum += " · " + strconv.Itoa(up) + "/" + strconv.Itoa(n) + " joignables"
 	}
@@ -79,7 +93,7 @@ func (m *Model) searchBox() string {
 	case m.query != "":
 		content += stBright.Render(m.query)
 	case !m.searching:
-		content += stDim.Render("chercher : hôte, cluster, IP, #tag, @user")
+		content += stDim.Render("chercher : hôte, cluster, IP, #tag, @user, conteneur, image")
 	}
 	if m.searching {
 		content += lipgloss.NewStyle().Background(colKeyChip).Render(" ")
@@ -131,8 +145,13 @@ func (m *Model) footer() string {
 		keys = [][2]string{{"Esc", "fermer l’aide"}}
 	case m.searching:
 		keys = [][2]string{{"tape", "filtrer"}, {"↑↓", "choisir"}, {"⏎", "ouvrir"}, {"Esc", "effacer / sortir"}}
+	case m.pane == paneCtr:
+		keys = [][2]string{{"↑↓", "conteneur"}, {"⏎", "shell"}, {"l", "logs"}, {"y", "copier docker exec"}, {"r", "docker ps"}, {"←", "retour"}}
 	default:
-		keys = [][2]string{{"↑↓", "naviguer"}, {"⏎", "connecter"}, {"/", "chercher"}, {"p", "ping"}, {"P", "tout"}, {"Tab", "filtre"}, {"y", "copier"}, {"?", "aide"}, {"q", "quitter"}}
+		keys = [][2]string{{"↑↓", "naviguer"}, {"⏎", "connecter"}, {"→", "conteneurs"}, {"/", "chercher"}, {"p", "ping"}, {"r", "docker ps"}, {"Tab", "filtre"}, {"?", "aide"}, {"q", "quitter"}}
+		if r, ok := m.cur(); ok && r.kind == rowCtr {
+			keys = [][2]string{{"⏎", "shell"}, {"l", "logs"}, {"→", "voir dans la liste"}, {"y", "copier docker exec"}, {"←", "nœud"}, {"Esc", "effacer"}}
+		}
 	}
 	parts := make([]string, len(keys))
 	for i, k := range keys {
@@ -187,6 +206,14 @@ func (c cell) marked(txt, q string, base lipgloss.Style) string {
 func (m *Model) rowLine(r row, sel bool, q string, w int) string {
 	c := cell{sel: sel}
 	var line string
+	if r.kind == rowCtr {
+		k := r.k
+		label := k.Label()
+		line = c.st(stDim).Render("      ↳ ") + c.st(lipgloss.NewStyle().Foreground(colGreen)).Render("▣ ") +
+			c.marked(fit(label, max(8, w-30)), q, stText) +
+			c.st(stDim).Render("  "+k.Tag+" · "+k.Uptime())
+		return pad(c, ansi.Truncate(line, w, "…"), w)
+	}
 	if r.kind == rowCluster {
 		caret := "▾"
 		if !m.forcedOpen() && m.collapsed(r.c) {
@@ -290,20 +317,14 @@ func (m *Model) hostDetail(h *inventory.Host, w int) []string {
 	lines := []string{
 		stDim.Render(parent + " ›"),
 		stBright.Bold(true).Render(h.Alias) + "  " + lipgloss.NewStyle().Foreground(col).Render(ch+" "+txt),
-		ansi.Truncate(stText.Render(h.User+"@"+h.Addr()+":"+h.PortOrDefault()), w, "…"),
-		"",
+		stText.Render(h.User+"@"+h.Addr()+":"+h.PortOrDefault()) + stDim.Render(" · vu "+m.lastSeen(h)),
 		field("clé", key, w),
-		field("vue", m.lastSeen(h), w),
 	}
 	if len(h.Tags) > 0 {
 		lines = append(lines, field("tags", stTag.Render("#"+strings.Join(h.Tags, " #")), w))
 	}
-	lines = append(lines,
-		field("fichier", stDim.Render(m.tilde(h.File)+":"+strconv.Itoa(h.Line)), w),
-		"",
-		stKey.Render("⏎")+stDim.Render(" se connecter   ")+stKey.Render("y")+stDim.Render(" copier « ssh "+h.Alias+" »"),
-	)
-	return lines
+	lines = append(lines, field("fichier", stDim.Render(m.tilde(h.File)+":"+strconv.Itoa(h.Line)), w))
+	return append(lines, m.ctrSection(h, w, m.listHeight()-len(lines))...)
 }
 
 func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
@@ -317,6 +338,9 @@ func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
 	}
 	if rng := ipRange(c.Hosts); rng != "" {
 		sub += " · " + rng
+	}
+	if n, known := m.ctrCount(c.Hosts); known {
+		sub += " · " + plural(n, "conteneur", "conteneurs")
 	}
 	reach, rcol := m.reachSum(c.Hosts)
 	lines := []string{
@@ -336,12 +360,12 @@ func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
 		ch, col, txt := statusMark(m.status(h))
 		st := lipgloss.NewStyle().Foreground(col)
 		l := st.Render(ch+" ") + stText.Render(fmt.Sprintf("%-*s", nameW+2, h.Alias)) +
-			stDim.Render(fmt.Sprintf("%-16s", h.Addr())) + st.Render(fmt.Sprintf("%-13s", txt)) + stDim.Render(m.lastSeen(h))
+			stDim.Render(fmt.Sprintf("%-16s", h.Addr())) + st.Render(fmt.Sprintf("%-13s", txt)) + stDim.Render(m.ctrSummary(h))
 		lines = append(lines, l)
 	}
-	hint := "⏎ replier/déplier · p pinger le cluster"
+	hint := "⏎ replier/déplier · p pinger le cluster · r docker ps partout"
 	if c.Solo {
-		hint = "⏎ replier/déplier · p pinger ces hôtes"
+		hint = "⏎ replier/déplier · p pinger ces hôtes · r docker ps partout"
 	}
 	return append(lines, "", ansi.Truncate(stDim.Render(hint), w, "…"))
 }
@@ -381,10 +405,11 @@ func (m *Model) helpBox() string {
 		keys  [][2]string
 	}{
 		{"Navigation", [][2]string{{"↑↓  j/k", "monter / descendre"}, {"g / G", "début / fin"}, {"PgUp/PgDn", "page précédente / suivante"}, {"←  h", "remonter au cluster, puis replier"}, {"→  l", "déplier le cluster"}, {"⏎", "se connecter (hôte) · plier/déplier (cluster)"}}},
-		{"Recherche", [][2]string{{"/", "chercher : hôte, cluster, IP, #tag, @user"}, {"↑↓", "choisir un résultat sans quitter la recherche"}, {"Esc", "effacer, puis sortir de la recherche"}, {"Ctrl+U / Ctrl+W", "effacer tout / le dernier mot"}}},
+		{"Recherche", [][2]string{{"/", "chercher : hôte, cluster, IP, #tag, @user, conteneur, image"}, {"↑↓", "choisir un résultat sans quitter la recherche"}, {"Esc", "effacer, puis sortir de la recherche"}, {"Ctrl+U / Ctrl+W", "effacer tout / le dernier mot"}}},
 		{"Ping", [][2]string{{"p", "pinger l’hôte, ou tout le cluster sélectionné"}, {"P", "pinger tous les hôtes"}, {"Tab / Maj+Tab", "filtre : tous, joignables, injoignables"}, {"Esc", "revenir au filtre « tous »"}}},
+		{"Conteneurs", [][2]string{{"→", "entrer dans les conteneurs de l’hôte"}, {"⏎", "shell dans le conteneur (bash, sinon sh)"}, {"l", "suivre les logs (Ctrl+C pour revenir)"}, {"r", "relancer docker ps (hôte ou cluster)"}, {"y", "copier la commande docker exec"}, {"←  Esc", "revenir à la liste"}}},
 		{"Divers", [][2]string{{"y", "copier la commande ssh"}, {"?", "afficher / masquer cette aide"}, {"q  Ctrl+C", "quitter"}}},
-		{"Bientôt", [][2]string{{"→ sur un hôte", "conteneurs Docker (étape 3)"}, {"a c e d", "ajouter, créer, éditer, supprimer (étape 4)"}, {"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
+		{"Bientôt", [][2]string{{"a c e d", "ajouter, créer, éditer, supprimer (étape 4)"}, {"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
 	}
 	var b strings.Builder
 	b.WriteString(stAccent.Render("Raccourcis clavier") + "\n")
@@ -412,4 +437,21 @@ func (m *Model) tilde(p string) string {
 		return "~" + p[len(m.deps.Home):]
 	}
 	return p
+}
+
+// ctrSummary résume les conteneurs d'un nœud pour le détail du cluster.
+func (m *Model) ctrSummary(h *inventory.Host) string {
+	k := strings.ToLower(h.Alias)
+	switch s := m.snapshot(h); {
+	case m.fetching[k]:
+		return "docker ps…"
+	case m.fetchErr[k] != "":
+		return "docker ps ✗"
+	case s == nil:
+		return "—"
+	case s.Unavailable != "":
+		return "pas de docker"
+	default:
+		return plural(len(s.Containers), "conteneur", "conteneurs")
+	}
 }

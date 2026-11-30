@@ -90,7 +90,9 @@ func (m *Model) ping(hosts []*inventory.Host, label string) tea.Cmd {
 		})
 	}
 	m.refresh()
-	cmds = append(cmds, m.flash("ping "+label+" · "+plural(len(hosts), "hôte", "hôtes")+"…"))
+	if label != "" { // label vide : ping silencieux (lancement)
+		cmds = append(cmds, m.flash("ping "+label+" · "+plural(len(hosts), "hôte", "hôtes")+"…"))
+	}
 	return tea.Batch(cmds...)
 }
 
@@ -111,10 +113,10 @@ func (m *Model) pingSel() tea.Cmd {
 
 func (m *Model) pingAll() tea.Cmd { return m.ping(m.inv.Hosts(), "de tous les hôtes") }
 
-func (m *Model) pingDone(msg pingMsg) {
+func (m *Model) pingDone(msg pingMsg) tea.Cmd {
 	s := m.statusRef(msg.alias)
 	if s.gen != msg.gen {
-		return // un ping plus récent est en cours
+		return nil // un ping plus récent est en cours
 	}
 	if msg.res.Up {
 		s.state, s.latency, s.reason = pingUp, msg.res.Latency, ""
@@ -122,6 +124,10 @@ func (m *Model) pingDone(msg pingMsg) {
 		s.state, s.reason = pingDown, msg.res.Reason
 	}
 	m.refresh()
+	if msg.res.Up {
+		return m.autoFetch(msg.alias)
+	}
+	return nil
 }
 
 func (m *Model) cycleScope(d int) {

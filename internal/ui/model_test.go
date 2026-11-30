@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -51,6 +52,7 @@ var now = time.Date(2026, 11, 30, 14, 0, 0, 0, time.UTC)
 type fixture struct {
 	m      *Model
 	ran    []string // alias passés à ssh
+	execs  []string // docker exec / logs lancés : « alias sudo id logs »
 	copied []string
 	dir    string // répertoire d'état
 }
@@ -63,10 +65,15 @@ func newFixture(t *testing.T) *fixture {
 	st := state.Load(f.dir)
 	st.MarkSeen("ssh-nova-prod1", now.Add(-3*time.Hour))
 	f.m = New(inv, st, Deps{
-		Now:  func() time.Time { return now },
-		SSH:  func(a string) *exec.Cmd { f.ran = append(f.ran, a); return exec.Command("true") },
-		Copy: func(s string) error { f.copied = append(f.copied, s); return nil },
-		Ping: fakePing,
+		Now:      func() time.Time { return now },
+		SSH:      func(a string) *exec.Cmd { f.ran = append(f.ran, a); return exec.Command("true") },
+		Copy:     func(s string) error { f.copied = append(f.copied, s); return nil },
+		Ping:     fakePing,
+		DockerPS: fakeDockerPS,
+		Exec: func(alias string, sudo bool, id string, logs bool) *exec.Cmd {
+			f.execs = append(f.execs, fmt.Sprint(alias, " ", sudo, " ", id, " ", logs))
+			return exec.Command("true")
+		},
 		Home: "/home/c",
 		// Messages éphémères quasi instantanés, pour pouvoir exécuter les commandes en test.
 		ToastTTL: time.Millisecond,
@@ -307,7 +314,7 @@ func TestRender(t *testing.T) {
 		"◆ hop", "7 hôtes · 2 clusters",
 		"▾ nova-prod · 2", "ssh-nova-prod1", "10.200.0.193", "il y a 3 h", "jamais",
 		"▾ nova-rec · 2  #recette", "sans cluster · 3",
-		"ec2-user@10.200.0.193:22", "~/.ssh/config:9", "se connecter",
+		"ec2-user@10.200.0.193:22", "~/.ssh/config:9", "Conteneurs", "r pour lancer docker ps",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("écran sans %q", want)

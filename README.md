@@ -13,5 +13,10 @@ go test ./...
 - `~/.ssh/config` et ses `Include` restent la source de vérité.
 - Clusters déduits du suffixe numérique (`ssh-nova-prod1…4` → `nova-prod`, à partir de 2 hôtes),
   ou forcés par `# hop: cluster=nova-prod tags=prod` au-dessus du bloc `Host`.
-- L'état propre à Hop (dernières connexions, clusters repliés) est dans
-  `~/.local/state/hop/state.json`.
+- Au lancement, Hop pingue les hôtes (TCP sur le port SSH) puis lance `docker ps` sur ceux
+  qui répondent. Conteneurs groupés par service ECS (labels de l'agent), `docker` ou
+  `sudo -n docker` détecté par hôte. Hop ne modifie jamais les conteneurs.
+- ssh passe par le binaire du système et une connexion maître partagée par hôte
+  (ControlMaster, sockets dans `~/.local/state/hop/cm`).
+- L'état propre à Hop est dans `~/.local/state/hop/` : `state.json` (dernières connexions,
+  clusters repliés) et `containers.json` (derniers `docker ps`).

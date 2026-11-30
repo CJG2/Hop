@@ -7,18 +7,22 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"os/user"
+	"path/filepath"
 	"text/tabwriter"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/inventory"
 	"github.com/CJG2/Hop/internal/probe"
+	"github.com/CJG2/Hop/internal/remote"
 	"github.com/CJG2/Hop/internal/sshconfig"
 	"github.com/CJG2/Hop/internal/state"
 	"github.com/CJG2/Hop/internal/ui"
@@ -62,14 +66,26 @@ func run(path string) error {
 	}
 	home, _ := os.UserHomeDir()
 	inv := inventory.Build(cfg.Hosts(), localUser())
+	r := remote.New(filepath.Join(dir, "cm"))
 
 	var saveErr error
 	m := ui.New(inv, state.Load(dir), ui.Deps{
-		SSH:     sshCommand,
-		Copy:    copyToClipboard,
-		Ping:    probe.New(3*time.Second, 16).Ping,
-		Home:    home,
-		OnError: func(err error) { saveErr = err },
+		SSH:  func(alias string) *exec.Cmd { return sshCommand(r.Session(alias)) },
+		Copy: copyToClipboard,
+		Ping: probe.New(3*time.Second, 16).Ping,
+		DockerPS: func(alias string) (*docker.Snapshot, error) {
+			return r.DockerPS(context.Background(), alias)
+		},
+		Exec: func(alias string, sudo bool, id string, logs bool) *exec.Cmd {
+			if logs {
+				return sshCommand(r.Logs(alias, sudo, id))
+			}
+			return sshCommand(r.Exec(alias, sudo, id))
+		},
+		Cache:      docker.LoadCache(dir),
+		AutoDocker: true,
+		Home:       home,
+		OnError:    func(err error) { saveErr = err },
 	})
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return err
@@ -83,16 +99,16 @@ func run(path string) error {
 	return nil
 }
 
-// sshCommand lance ssh sur l'alias. En cas d'échec de ssh lui-même (code 255), on
+// sshCommand lance ssh avec ces arguments. En cas d'échec de ssh lui-même (code 255), on
 // attend Entrée pour que le message d'erreur reste lisible avant le retour à la liste.
-func sshCommand(alias string) *exec.Cmd {
-	const script = `ssh -- "$1"; rc=$?
+func sshCommand(args []string) *exec.Cmd {
+	const script = `ssh "$@"; rc=$?
 if [ "$rc" -eq 255 ]; then
   printf '\n\033[33mhop › ssh a échoué (code 255). Entrée pour revenir à la liste…\033[0m'
   read -r _
 fi
 exit "$rc"`
-	return exec.Command("sh", "-c", script, "hop", alias)
+	return exec.Command("sh", append([]string{"-c", script, "hop"}, args...)...)
 }
 
 // copyToClipboard essaie les outils du système ; sans eux, l'interface passe par OSC 52.

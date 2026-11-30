@@ -11,8 +11,10 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/inventory"
 	"github.com/CJG2/Hop/internal/probe"
+	"github.com/CJG2/Hop/internal/remote"
 	"github.com/CJG2/Hop/internal/state"
 )
 
@@ -22,9 +24,14 @@ type Deps struct {
 	SSH      func(alias string) *exec.Cmd         // commande lancée par Entrée sur un hôte
 	Copy     func(text string) error              // presse-papiers ; une erreur bascule sur OSC 52
 	Ping     func(host, port string) probe.Result // test de joignabilité (bloquant)
-	Home     string                               // pour afficher « ~ » dans les chemins
-	OnError  func(error)                          // erreurs non bloquantes (sauvegarde de l'état…)
-	ToastTTL time.Duration                        // durée d'affichage des messages (défaut 3 s)
+	DockerPS func(alias string) (*docker.Snapshot, error)
+	Exec     func(alias string, sudo bool, id string, logs bool) *exec.Cmd // docker exec / logs
+	Cache    *docker.Cache                                                 // derniers docker ps connus
+	// AutoDocker : au lancement, pinger tous les hôtes puis lancer docker ps sur ceux qui répondent.
+	AutoDocker bool
+	Home       string        // pour afficher « ~ » dans les chemins
+	OnError    func(error)   // erreurs non bloquantes (sauvegarde de l'état…)
+	ToastTTL   time.Duration // durée d'affichage des messages (défaut 3 s)
 }
 
 type Model struct {
@@ -44,6 +51,13 @@ type Model struct {
 
 	statuses map[string]*hostStatus // alias en minuscules → joignabilité
 	pingGen  int
+
+	cache    *docker.Cache
+	fetching map[string]bool   // docker ps en cours
+	fetchErr map[string]string // dernier échec de docker ps
+	autoDone map[string]bool   // docker ps automatique déjà lancé dans cette session
+	pane     pane
+	ctrIdx   int
 
 	toast   string
 	toastID int
@@ -69,7 +83,14 @@ func New(inv *inventory.Inventory, st *state.State, deps Deps) *Model {
 	if deps.ToastTTL == 0 {
 		deps.ToastTTL = 3 * time.Second
 	}
-	m := &Model{inv: inv, st: st, deps: deps, w: 100, h: 30, statuses: map[string]*hostStatus{}}
+	if deps.Cache == nil {
+		deps.Cache = docker.NewCache()
+	}
+	m := &Model{
+		inv: inv, st: st, deps: deps, w: 100, h: 30,
+		statuses: map[string]*hostStatus{}, cache: deps.Cache,
+		fetching: map[string]bool{}, fetchErr: map[string]string{}, autoDone: map[string]bool{},
+	}
 	m.refresh()
 	for i, r := range m.rows {
 		if r.kind == rowHost {
@@ -80,7 +101,14 @@ func New(inv *inventory.Inventory, st *state.State, deps Deps) *Model {
 	return m
 }
 
-func (m *Model) Init() tea.Cmd { return nil }
+// Init pingue tous les hôtes au lancement si AutoDocker est actif ; docker ps suit
+// automatiquement sur ceux qui répondent.
+func (m *Model) Init() tea.Cmd {
+	if !m.deps.AutoDocker {
+		return nil
+	}
+	return m.ping(m.inv.Hosts(), "")
+}
 
 // ---------- lignes et sélection ----------
 
@@ -95,7 +123,7 @@ func (m *Model) refresh() {
 	if m.scope != scopeAll {
 		keep = m.inScope
 	}
-	m.rows = buildRows(m.inv, m.query, m.collapsed, keep)
+	m.rows = buildRows(m.inv, m.query, m.collapsed, keep, m.containers)
 	m.setSel(pickIndex(m.rows, m.selKey, m.sel, strings.TrimSpace(m.query) != ""))
 }
 
@@ -105,7 +133,10 @@ func (m *Model) setSel(i int) {
 		return
 	}
 	m.sel = min(max(i, 0), len(m.rows)-1)
-	m.selKey = m.rows[m.sel].key()
+	if key := m.rows[m.sel].key(); key != m.selKey {
+		m.selKey = key
+		m.pane, m.ctrIdx = paneList, 0
+	}
 	m.keepVisible()
 }
 
@@ -159,7 +190,11 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sshDoneMsg:
 		return m, m.sshDone(msg)
 	case pingMsg:
-		m.pingDone(msg)
+		return m, m.pingDone(msg)
+	case dockerMsg:
+		m.dockerDone(msg)
+	case execDoneMsg:
+		return m, m.execDone(msg)
 	case toastDoneMsg:
 		if msg.id == m.toastID {
 			m.toast = ""
@@ -183,6 +218,11 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.searching {
 		return m.searchKey(k)
 	}
+	if m.pane == paneCtr {
+		if cmd, ok := m.ctrKey(s); ok {
+			return cmd
+		}
+	}
 	switch s {
 	case "q":
 		return tea.Quit
@@ -200,8 +240,15 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.setSel(len(m.rows) - 1)
 	case "left", "h":
 		m.left()
-	case "right", "l":
+	case "right":
 		return m.right()
+	case "l":
+		if r, ok := m.cur(); ok && r.kind == rowCtr {
+			return m.exec(r.h, r.k, true)
+		}
+		return m.right()
+	case "r":
+		return m.refreshSel()
 	case "enter":
 		return m.enter()
 	case "/":
@@ -283,7 +330,9 @@ func (m *Model) left() {
 	if !ok {
 		return
 	}
-	if r.kind == rowHost {
+	if r.kind == rowCtr {
+		m.selectKey(row{kind: rowHost, h: r.h}.key())
+	} else if r.kind == rowHost {
 		m.selectKey(row{kind: rowCluster, c: r.c}.key())
 	} else if !m.forcedOpen() && !m.collapsed(r.c) {
 		m.setCollapsed(r.c, true)
@@ -303,7 +352,7 @@ func (m *Model) right() tea.Cmd {
 		}
 		return nil
 	}
-	return m.flash("Conteneurs Docker : arrivent à l’étape 3")
+	return m.enterCtrs()
 }
 
 func (m *Model) enter() tea.Cmd {
@@ -316,6 +365,9 @@ func (m *Model) enter() tea.Cmd {
 			m.setCollapsed(r.c, !m.collapsed(r.c))
 		}
 		return nil
+	}
+	if r.kind == rowCtr {
+		return m.exec(r.h, r.k, false)
 	}
 	return m.connect(r.h)
 }
@@ -364,10 +416,16 @@ func errText(err error) string {
 
 func (m *Model) copy() tea.Cmd {
 	r, ok := m.cur()
-	if !ok || r.kind != rowHost {
-		return m.flash("Sélectionne un hôte pour copier sa commande")
+	switch {
+	case !ok || r.kind == rowCluster:
+		return m.flash("Sélectionne un hôte ou un conteneur pour copier sa commande")
+	case r.kind == rowCtr:
+		return m.copyText(remote.ExecLine(r.h.Alias, m.sudo(r.h), r.k.ID))
 	}
-	text := "ssh " + r.h.Alias
+	return m.copyText("ssh " + r.h.Alias)
+}
+
+func (m *Model) copyText(text string) tea.Cmd {
 	if m.deps.Copy == nil || m.deps.Copy(text) != nil {
 		// Pas d'outil de presse-papiers local : on passe par le terminal (OSC 52).
 		return tea.Batch(tea.SetClipboard(text), m.flash("Copié : "+text))
