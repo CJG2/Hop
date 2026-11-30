@@ -1,31 +1,115 @@
-// Commande hop. Pour l'instant (étape 0) seule « hop check » existe : elle lit la
-// configuration SSH, liste les hôtes trouvés et vérifie que Hop sait la réécrire à
-// l'identique. Elle n'écrit rien sur le disque.
+// Commande hop.
+//
+//	hop          ouvre l'interface (liste des hôtes de ~/.ssh/config)
+//	hop check    lit la configuration, liste les hôtes et vérifie que Hop sait la
+//	             réécrire à l'identique ; n'écrit rien
 package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"os/user"
 	"text/tabwriter"
 
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/CJG2/Hop/internal/inventory"
 	"github.com/CJG2/Hop/internal/sshconfig"
+	"github.com/CJG2/Hop/internal/state"
+	"github.com/CJG2/Hop/internal/ui"
 )
+
+const usage = "usage : hop [check [~/.ssh/config]]"
 
 func main() {
 	args := os.Args[1:]
-	if len(args) == 0 || args[0] != "check" {
-		fmt.Fprintln(os.Stderr, "usage : hop check [~/.ssh/config]")
+	var err error
+	switch {
+	case len(args) == 0:
+		err = run("~/.ssh/config")
+	case args[0] == "check":
+		path := "~/.ssh/config"
+		if len(args) > 1 {
+			path = args[1]
+		}
+		err = check(path)
+	case args[0] == "-h" || args[0] == "--help" || args[0] == "help":
+		fmt.Println(usage)
+		return
+	default:
+		fmt.Fprintln(os.Stderr, usage)
 		os.Exit(2)
 	}
-	path := "~/.ssh/config"
-	if len(args) > 1 {
-		path = args[1]
-	}
-	if err := check(path); err != nil {
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "hop :", err)
 		os.Exit(1)
 	}
+}
+
+func run(path string) error {
+	cfg, err := sshconfig.Load(path, sshconfig.Options{})
+	if err != nil {
+		return err
+	}
+	dir, err := state.Dir()
+	if err != nil {
+		return err
+	}
+	home, _ := os.UserHomeDir()
+	inv := inventory.Build(cfg.Hosts(), localUser())
+
+	var saveErr error
+	m := ui.New(inv, state.Load(dir), ui.Deps{
+		SSH:     sshCommand,
+		Copy:    copyToClipboard,
+		Home:    home,
+		OnError: func(err error) { saveErr = err },
+	})
+	if _, err := tea.NewProgram(m).Run(); err != nil {
+		return err
+	}
+	for _, w := range cfg.Warnings {
+		fmt.Fprintln(os.Stderr, "hop : attention :", w)
+	}
+	if saveErr != nil {
+		return fmt.Errorf("état non enregistré : %w", saveErr)
+	}
+	return nil
+}
+
+// sshCommand lance ssh sur l'alias. En cas d'échec de ssh lui-même (code 255), on
+// attend Entrée pour que le message d'erreur reste lisible avant le retour à la liste.
+func sshCommand(alias string) *exec.Cmd {
+	const script = `ssh -- "$1"; rc=$?
+if [ "$rc" -eq 255 ]; then
+  printf '\n\033[33mhop › ssh a échoué (code 255). Entrée pour revenir à la liste…\033[0m'
+  read -r _
+fi
+exit "$rc"`
+	return exec.Command("sh", "-c", script, "hop", alias)
+}
+
+// copyToClipboard essaie les outils du système ; sans eux, l'interface passe par OSC 52.
+func copyToClipboard(text string) error {
+	for _, c := range [][]string{{"pbcopy"}, {"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"}} {
+		if _, err := exec.LookPath(c[0]); err != nil {
+			continue
+		}
+		cmd := exec.Command(c[0], c[1:]...)
+		cmd.Stdin = bytes.NewBufferString(text)
+		return cmd.Run()
+	}
+	return errors.New("aucun outil de presse-papiers")
+}
+
+func localUser() string {
+	if u, err := user.Current(); err == nil {
+		return u.Username
+	}
+	return os.Getenv("USER")
 }
 
 func check(path string) error {
@@ -49,15 +133,14 @@ func check(path string) error {
 		fmt.Printf("  %s (%d blocs) : %s\n", f.Path, len(f.Blocks), status)
 	}
 
+	inv := inventory.Build(c.Hosts(), localUser())
 	fmt.Println("\nHôtes :")
 	w := tabwriter.NewWriter(os.Stdout, 2, 4, 2, ' ', 0)
-	fmt.Fprintln(w, "  ALIAS\tHOSTNAME\tUSER\tPORT\tCLÉ\tHOP")
-	for _, h := range c.Hosts() {
-		meta := ""
-		if !h.Meta.IsZero() {
-			meta = h.Meta.String()
+	fmt.Fprintln(w, "  CLUSTER\tALIAS\tHOSTNAME\tUSER\tPORT\tCLÉ")
+	for _, cl := range inv.Clusters {
+		for _, h := range cl.Hosts {
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\n", cl.Name, h.Alias, h.Addr(), h.User, h.PortOrDefault(), dash(h.IdentityFile))
 		}
-		fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\n", h.Alias, dash(h.HostName), dash(h.User), dash(h.Port), dash(h.IdentityFile), meta)
 	}
 	w.Flush()
 

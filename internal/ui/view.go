@@ -1,0 +1,368 @@
+package ui
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/CJG2/Hop/internal/inventory"
+	"github.com/CJG2/Hop/internal/state"
+)
+
+// Hauteurs fixes : en-tête (1) + recherche (3) + pied (1) ; bordures des panneaux (2).
+const chromeRows = 1 + 3 + 1 + 2
+
+func (m *Model) listHeight() int { return max(1, m.h-chromeRows) }
+
+func (m *Model) View() tea.View {
+	v := tea.NewView(m.render())
+	v.AltScreen = true
+	v.WindowTitle = "hop"
+	return v
+}
+
+func (m *Model) render() string {
+	if m.w < 60 || m.h < 12 {
+		return stDim.Render("hop : agrandis le terminal (60×12 minimum)")
+	}
+	var body string
+	if m.help {
+		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.helpBox())
+	} else {
+		leftW := m.w * 55 / 100
+		rightW := m.w - leftW - 1
+		body = lipgloss.JoinHorizontal(lipgloss.Top,
+			m.panel(m.listLines(leftW-4), leftW),
+			" ",
+			m.panel(m.detailLines(rightW-4), rightW))
+	}
+	return strings.Join([]string{m.header(), m.searchBox(), body, m.footer()}, "\n")
+}
+
+// panel encadre des lignes déjà à la bonne largeur intérieure (w-4).
+func (m *Model) panel(lines []string, w int) string {
+	h := m.h - 5 - 2
+	for len(lines) < h {
+		lines = append(lines, "")
+	}
+	// Une ligne trop longue serait repliée par lipgloss et décalerait le cadre.
+	for i := range lines[:h] {
+		lines[i] = ansi.Truncate(lines[i], w-4, "…")
+	}
+	return stPanel.Width(w).Height(h + 2).Render(strings.Join(lines[:h], "\n"))
+}
+
+// ---------- en-tête, recherche, pied ----------
+
+func (m *Model) header() string {
+	n, nc := len(m.inv.Hosts()), m.inv.RealClusters()
+	sum := plural(n, "hôte", "hôtes") + " · " + plural(nc, "cluster", "clusters")
+	left := stAccent.Render("◆ hop") + "  " + stDim.Render(sum)
+	right := stDim.Render("? aide")
+	return left + strings.Repeat(" ", max(1, m.w-lipgloss.Width(left)-lipgloss.Width(right))) + right
+}
+
+func (m *Model) searchBox() string {
+	border := colBorder
+	if m.searching {
+		border = colAccent
+	}
+	content := stAccent.Render("/") + " "
+	switch {
+	case m.query != "":
+		content += stBright.Render(m.query)
+	case !m.searching:
+		content += stDim.Render("chercher : hôte, cluster, IP, #tag, @user")
+	}
+	if m.searching {
+		content += lipgloss.NewStyle().Background(colKeyChip).Render(" ")
+	}
+	hint := ""
+	if q := strings.TrimSpace(m.query); q != "" {
+		n := 0
+		for _, r := range m.rows {
+			if r.kind == rowHost {
+				n++
+			}
+		}
+		hint = stDim.Render(plural(n, "résultat", "résultats") + " · Esc effacer")
+	}
+	inner := m.w - 4
+	gap := max(1, inner-lipgloss.Width(content)-lipgloss.Width(hint))
+	line := ansi.Truncate(content+strings.Repeat(" ", gap)+hint, inner, "…")
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
+		Padding(0, 1).Width(m.w).Render(line)
+}
+
+func (m *Model) footer() string {
+	if m.toast != "" {
+		return ansi.Truncate(stSky.Render("› "+m.toast), m.w, "…")
+	}
+	var keys [][2]string
+	switch {
+	case m.help:
+		keys = [][2]string{{"Esc", "fermer l’aide"}}
+	case m.searching:
+		keys = [][2]string{{"tape", "filtrer"}, {"↑↓", "choisir"}, {"⏎", "ouvrir"}, {"Esc", "effacer / sortir"}}
+	default:
+		keys = [][2]string{{"↑↓ j/k", "naviguer"}, {"←→", "plier"}, {"⏎", "se connecter"}, {"/", "chercher"}, {"y", "copier"}, {"?", "aide"}, {"q", "quitter"}}
+	}
+	parts := make([]string, len(keys))
+	for i, k := range keys {
+		parts[i] = stKey.Render(k[0]) + " " + stDim.Render(k[1])
+	}
+	return ansi.Truncate(strings.Join(parts, stDim.Render(" · ")), m.w, "…")
+}
+
+// ---------- arbre ----------
+
+func (m *Model) listLines(w int) []string {
+	if len(m.rows) == 0 {
+		return []string{"", stDim.Render(" Rien ne correspond.") + "  " + stKey.Render("Esc") + stDim.Render(" effacer")}
+	}
+	q := strings.ToLower(strings.TrimSpace(m.query))
+	end := min(len(m.rows), m.offset+m.listHeight())
+	lines := make([]string, 0, end-m.offset)
+	for i := m.offset; i < end; i++ {
+		lines = append(lines, m.rowLine(m.rows[i], i == m.sel, q, w))
+	}
+	return lines
+}
+
+// cell assemble des morceaux stylés, en ajoutant le fond de sélection si besoin.
+type cell struct {
+	sel bool
+}
+
+func (c cell) st(s lipgloss.Style) lipgloss.Style {
+	if c.sel {
+		return s.Foreground(colOnSel).Background(colAccent)
+	}
+	return s
+}
+
+// marked surligne la première occurrence de q dans txt.
+func (c cell) marked(txt, q string, base lipgloss.Style) string {
+	i := -1
+	if q != "" {
+		i = strings.Index(strings.ToLower(txt), q)
+	}
+	if i < 0 {
+		return c.st(base).Render(txt)
+	}
+	mark := stMark
+	if c.sel {
+		mark = lipgloss.NewStyle().Bold(true).Underline(true)
+	}
+	return c.st(base).Render(txt[:i]) + c.st(mark).Render(txt[i:i+len(q)]) + c.st(base).Render(txt[i+len(q):])
+}
+
+func (m *Model) rowLine(r row, sel bool, q string, w int) string {
+	c := cell{sel: sel}
+	var line string
+	if r.kind == rowCluster {
+		caret := "▾"
+		if q == "" && m.collapsed(r.c) {
+			caret = "▸"
+		}
+		name := c.st(stSky.Bold(true)).Render(r.c.Name)
+		if r.c.Solo {
+			name = c.st(stDim.Bold(true)).Render(r.c.Name)
+		} else if q != "" {
+			name = c.marked(r.c.Name, q, stSky.Bold(true))
+		}
+		line = c.st(stDim).Render(caret+" ") + name + c.st(stDim).Render(" · "+strconv.Itoa(len(r.c.Hosts)))
+		for _, t := range r.c.Tags {
+			line += c.st(stTag).Render("  #" + t)
+		}
+	} else {
+		h := r.h
+		ipW, lastW := 16, 14
+		nameW := max(8, w-4-ipW-lastW)
+		if w < 50 {
+			lastW, nameW = 0, max(8, w-4-ipW)
+		}
+		hq := ""
+		if r.direct {
+			hq = q
+		}
+		line = c.st(stDim).Render("  ○ ") +
+			pad(c, c.marked(fit(h.Alias, nameW-1), hq, stText), nameW) +
+			pad(c, c.marked(fit(h.Addr(), ipW-1), hq, stDim), ipW)
+		if lastW > 0 {
+			line += c.st(stDim).Render(fit(m.lastSeen(h), lastW))
+		}
+	}
+	line = ansi.Truncate(line, w, "…")
+	return pad(c, line, w)
+}
+
+// pad complète s jusqu'à w colonnes (avec le fond de sélection le cas échéant).
+func pad(c cell, s string, w int) string {
+	if n := w - lipgloss.Width(s); n > 0 {
+		return s + c.st(lipgloss.NewStyle()).Render(strings.Repeat(" ", n))
+	}
+	return s
+}
+
+// fit tronque un texte brut à w colonnes.
+func fit(s string, w int) string {
+	if lipgloss.Width(s) <= w {
+		return s
+	}
+	return ansi.Truncate(s, w, "…")
+}
+
+func (m *Model) lastSeen(h *inventory.Host) string {
+	t, _ := m.st.Seen(h.Alias)
+	return state.Ago(t, m.deps.Now())
+}
+
+// ---------- détail ----------
+
+func (m *Model) detailLines(w int) []string {
+	r, ok := m.cur()
+	if !ok {
+		return []string{stDim.Render("Aucune sélection.")}
+	}
+	if r.kind == rowCluster {
+		return m.clusterDetail(r.c, w)
+	}
+	return m.hostDetail(r.h, w)
+}
+
+func field(label, value string, w int) string {
+	return ansi.Truncate(stDim.Render(fmt.Sprintf("%-9s", label))+value, w, "…")
+}
+
+func (m *Model) hostDetail(h *inventory.Host, w int) []string {
+	parent := h.Cluster.Name
+	if h.Cluster.Solo {
+		parent = inventory.SoloName
+	}
+	key := h.IdentityFile
+	if key == "" {
+		key = stDim.Render("clés par défaut de ssh")
+	}
+	lines := []string{
+		stDim.Render(parent + " ›"),
+		ansi.Truncate(stBright.Bold(true).Render(h.Alias), w, "…"),
+		ansi.Truncate(stText.Render(h.User+"@"+h.Addr()+":"+h.PortOrDefault()), w, "…"),
+		"",
+		field("clé", key, w),
+		field("vue", m.lastSeen(h), w),
+	}
+	if len(h.Tags) > 0 {
+		lines = append(lines, field("tags", stTag.Render("#"+strings.Join(h.Tags, " #")), w))
+	}
+	lines = append(lines,
+		field("fichier", stDim.Render(m.tilde(h.File)+":"+strconv.Itoa(h.Line)), w),
+		"",
+		stKey.Render("⏎")+stDim.Render(" se connecter   ")+stKey.Render("y")+stDim.Render(" copier « ssh "+h.Alias+" »"),
+	)
+	return lines
+}
+
+func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
+	title := stDim.Render("cluster")
+	if c.Solo {
+		title = stDim.Render("groupe automatique")
+	}
+	sub := plural(len(c.Hosts), "nœud", "nœuds")
+	if c.Solo {
+		sub = plural(len(c.Hosts), "hôte", "hôtes")
+	}
+	if rng := ipRange(c.Hosts); rng != "" {
+		sub += " · " + rng
+	}
+	lines := []string{title, stSky.Bold(true).Render(c.Name), ansi.Truncate(stDim.Render(sub), w, "…")}
+	if len(c.Tags) > 0 {
+		lines = append(lines, stTag.Render("#"+strings.Join(c.Tags, " #")))
+	}
+	lines = append(lines, "")
+	nameW := 0
+	for _, h := range c.Hosts {
+		nameW = max(nameW, lipgloss.Width(h.Alias))
+	}
+	for _, h := range c.Hosts {
+		l := stDim.Render("○ ") + stText.Render(fmt.Sprintf("%-*s", nameW+2, h.Alias)) +
+			stDim.Render(fmt.Sprintf("%-16s", h.Addr())+m.lastSeen(h))
+		lines = append(lines, ansi.Truncate(l, w, "…"))
+	}
+	hint := "⏎ replier/déplier"
+	if c.Solo {
+		hint = "⏎ replier/déplier · « sans cluster » regroupe les hôtes isolés"
+	}
+	return append(lines, "", ansi.Truncate(stDim.Render(hint), w, "…"))
+}
+
+// ipRange résume des IPv4 consécutives d'un même /24 : « 10.200.0.193 → .196 ».
+func ipRange(hosts []*inventory.Host) string {
+	if len(hosts) < 2 {
+		return ""
+	}
+	var prefix string
+	lo, hi := 256, -1
+	for _, h := range hosts {
+		parts := strings.Split(h.Addr(), ".")
+		if len(parts) != 4 {
+			return ""
+		}
+		n, err := strconv.Atoi(parts[3])
+		if err != nil {
+			return ""
+		}
+		p := strings.Join(parts[:3], ".")
+		if prefix == "" {
+			prefix = p
+		} else if p != prefix {
+			return ""
+		}
+		lo, hi = min(lo, n), max(hi, n)
+	}
+	return fmt.Sprintf("%s.%d → .%d", prefix, lo, hi)
+}
+
+// ---------- aide ----------
+
+func (m *Model) helpBox() string {
+	sections := []struct {
+		title string
+		keys  [][2]string
+	}{
+		{"Navigation", [][2]string{{"↑↓  j/k", "monter / descendre"}, {"g / G", "début / fin"}, {"PgUp/PgDn", "page précédente / suivante"}, {"←  h", "remonter au cluster, puis replier"}, {"→  l", "déplier le cluster"}, {"⏎", "se connecter (hôte) · plier/déplier (cluster)"}}},
+		{"Recherche", [][2]string{{"/", "chercher : hôte, cluster, IP, #tag, @user"}, {"↑↓", "choisir un résultat sans quitter la recherche"}, {"Esc", "effacer, puis sortir de la recherche"}, {"Ctrl+U / Ctrl+W", "effacer tout / le dernier mot"}}},
+		{"Divers", [][2]string{{"y", "copier la commande ssh"}, {"?", "afficher / masquer cette aide"}, {"q  Ctrl+C", "quitter"}}},
+		{"Bientôt", [][2]string{{"p / P", "pinger (étape 2)"}, {"→ sur un hôte", "conteneurs Docker (étape 3)"}, {"a c e d", "ajouter, créer, éditer, supprimer (étape 4)"}, {"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
+	}
+	var b strings.Builder
+	b.WriteString(stAccent.Render("Raccourcis clavier") + "\n")
+	for _, s := range sections {
+		b.WriteString("\n" + stSky.Bold(true).Render(s.title) + "\n")
+		for _, k := range s.keys {
+			b.WriteString(stKey.Render(fmt.Sprintf("  %-18s", k[0])) + stDim.Render(k[1]) + "\n")
+		}
+	}
+	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).
+		Padding(1, 3).Render(strings.TrimRight(b.String(), "\n"))
+}
+
+// ---------- utilitaires ----------
+
+func plural(n int, one, many string) string {
+	if n > 1 {
+		return strconv.Itoa(n) + " " + many
+	}
+	return strconv.Itoa(n) + " " + one
+}
+
+func (m *Model) tilde(p string) string {
+	if m.deps.Home != "" && strings.HasPrefix(p, m.deps.Home+"/") {
+		return "~" + p[len(m.deps.Home):]
+	}
+	return p
+}

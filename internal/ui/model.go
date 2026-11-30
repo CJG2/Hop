@@ -1,0 +1,350 @@
+// Package ui est l'interface Bubble Tea de Hop : arbre cluster › hôtes à gauche,
+// détail à droite, recherche « / », connexion par Entrée.
+package ui
+
+import (
+	"errors"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/CJG2/Hop/internal/inventory"
+	"github.com/CJG2/Hop/internal/state"
+)
+
+// Deps regroupe ce qui touche au monde extérieur, pour pouvoir le remplacer en test.
+type Deps struct {
+	Now     func() time.Time
+	SSH     func(alias string) *exec.Cmd // commande lancée par Entrée sur un hôte
+	Copy    func(text string) error      // presse-papiers ; une erreur bascule sur OSC 52
+	Home    string                       // pour afficher « ~ » dans les chemins
+	OnError func(error)                  // erreurs non bloquantes (sauvegarde de l'état…)
+}
+
+type Model struct {
+	inv  *inventory.Inventory
+	st   *state.State
+	deps Deps
+
+	rows   []row
+	sel    int // index dans rows, -1 si vide
+	selKey string
+	offset int // première ligne visible de l'arbre
+
+	query     string
+	searching bool
+	help      bool
+
+	toast   string
+	toastID int
+
+	w, h int
+}
+
+type sshDoneMsg struct {
+	alias string
+	err   error
+}
+
+type toastDoneMsg struct{ id int }
+
+// New prépare le modèle. Le premier hôte est sélectionné.
+func New(inv *inventory.Inventory, st *state.State, deps Deps) *Model {
+	if deps.Now == nil {
+		deps.Now = time.Now
+	}
+	if deps.OnError == nil {
+		deps.OnError = func(error) {}
+	}
+	m := &Model{inv: inv, st: st, deps: deps, w: 100, h: 30}
+	m.refresh()
+	for i, r := range m.rows {
+		if r.kind == rowHost {
+			m.setSel(i)
+			break
+		}
+	}
+	return m
+}
+
+func (m *Model) Init() tea.Cmd { return nil }
+
+// ---------- lignes et sélection ----------
+
+func (m *Model) collapsed(c *inventory.Cluster) bool { return m.st.IsCollapsed(c.Name) }
+
+// refresh recalcule les lignes et replace la sélection.
+func (m *Model) refresh() {
+	m.rows = buildRows(m.inv, m.query, m.collapsed)
+	m.setSel(pickIndex(m.rows, m.selKey, m.sel, strings.TrimSpace(m.query) != ""))
+}
+
+func (m *Model) setSel(i int) {
+	if len(m.rows) == 0 {
+		m.sel, m.selKey = -1, ""
+		return
+	}
+	m.sel = min(max(i, 0), len(m.rows)-1)
+	m.selKey = m.rows[m.sel].key()
+	m.keepVisible()
+}
+
+func (m *Model) cur() (row, bool) {
+	if m.sel < 0 || m.sel >= len(m.rows) {
+		return row{}, false
+	}
+	return m.rows[m.sel], true
+}
+
+func (m *Model) selectKey(key string) {
+	for i, r := range m.rows {
+		if r.key() == key {
+			m.setSel(i)
+			return
+		}
+	}
+}
+
+func (m *Model) keepVisible() {
+	lh := m.listHeight()
+	if m.sel < m.offset {
+		m.offset = m.sel
+	}
+	if m.sel >= m.offset+lh {
+		m.offset = m.sel - lh + 1
+	}
+	m.offset = max(0, min(m.offset, len(m.rows)-lh))
+}
+
+func (m *Model) setCollapsed(c *inventory.Cluster, v bool) {
+	if v == m.collapsed(c) {
+		return
+	}
+	m.st.SetCollapsed(c.Name, v)
+	if err := m.st.Save(); err != nil {
+		m.deps.OnError(err)
+	}
+	m.refresh()
+}
+
+// ---------- mise à jour ----------
+
+func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		m.w, m.h = msg.Width, msg.Height
+		m.keepVisible()
+	case tea.KeyPressMsg:
+		return m, m.key(msg)
+	case sshDoneMsg:
+		return m, m.sshDone(msg)
+	case toastDoneMsg:
+		if msg.id == m.toastID {
+			m.toast = ""
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
+	s := k.String()
+	if s == "ctrl+c" {
+		return tea.Quit
+	}
+	if m.help {
+		switch s {
+		case "esc", "?", "q", "enter":
+			m.help = false
+		}
+		return nil
+	}
+	if m.searching {
+		return m.searchKey(k)
+	}
+	switch s {
+	case "q":
+		return tea.Quit
+	case "down", "j":
+		m.setSel(m.sel + 1)
+	case "up", "k":
+		m.setSel(m.sel - 1)
+	case "pgdown", "ctrl+f":
+		m.setSel(m.sel + m.listHeight())
+	case "pgup", "ctrl+b":
+		m.setSel(m.sel - m.listHeight())
+	case "home", "g":
+		m.setSel(0)
+	case "end", "G":
+		m.setSel(len(m.rows) - 1)
+	case "left", "h":
+		m.left()
+	case "right", "l":
+		return m.right()
+	case "enter":
+		return m.enter()
+	case "/":
+		m.searching = true
+	case "?":
+		m.help = true
+	case "y":
+		return m.copy()
+	case "esc":
+		if m.query != "" {
+			m.setQuery("")
+		}
+	}
+	return nil
+}
+
+func (m *Model) searchKey(k tea.KeyPressMsg) tea.Cmd {
+	switch k.String() {
+	case "esc":
+		if m.query != "" {
+			m.setQuery("")
+		} else {
+			m.searching = false
+		}
+	case "enter":
+		m.searching = false
+		return m.enter()
+	case "down", "ctrl+n":
+		m.setSel(m.sel + 1)
+	case "up", "ctrl+p":
+		m.setSel(m.sel - 1)
+	case "backspace":
+		if r := []rune(m.query); len(r) > 0 {
+			m.typed(string(r[:len(r)-1]))
+		}
+	case "ctrl+u":
+		m.typed("")
+	case "ctrl+w":
+		q := strings.TrimRight(m.query, " ")
+		if i := strings.LastIndex(q, " "); i >= 0 {
+			m.typed(q[:i+1])
+		} else {
+			m.typed("")
+		}
+	default:
+		if k.Text != "" && k.Mod&^tea.ModShift == 0 {
+			m.typed(m.query + k.Text)
+		}
+	}
+	return nil
+}
+
+// typed applique une frappe dans la recherche : la sélection saute au premier résultat.
+func (m *Model) typed(q string) {
+	m.query = q
+	m.selKey = ""
+	m.refresh()
+}
+
+// setQuery change la recherche en gardant la ligne sélectionnée si elle reste visible.
+func (m *Model) setQuery(q string) {
+	m.query = q
+	m.refresh()
+}
+
+func (m *Model) left() {
+	r, ok := m.cur()
+	if !ok {
+		return
+	}
+	if r.kind == rowHost {
+		m.selectKey(row{kind: rowCluster, c: r.c}.key())
+	} else if m.query == "" && !m.collapsed(r.c) {
+		m.setCollapsed(r.c, true)
+	}
+}
+
+func (m *Model) right() tea.Cmd {
+	r, ok := m.cur()
+	if !ok {
+		return nil
+	}
+	if r.kind == rowCluster {
+		if m.query == "" && m.collapsed(r.c) {
+			m.setCollapsed(r.c, false)
+		} else {
+			m.setSel(m.sel + 1)
+		}
+		return nil
+	}
+	return m.flash("Conteneurs Docker : arrivent à l’étape 3")
+}
+
+func (m *Model) enter() tea.Cmd {
+	r, ok := m.cur()
+	if !ok {
+		return nil
+	}
+	if r.kind == rowCluster {
+		if m.query == "" {
+			m.setCollapsed(r.c, !m.collapsed(r.c))
+		}
+		return nil
+	}
+	return m.connect(r.h)
+}
+
+// ---------- connexion ----------
+
+func (m *Model) connect(h *inventory.Host) tea.Cmd {
+	alias := h.Alias
+	if m.query != "" {
+		m.selKey = row{kind: rowHost, h: h}.key()
+		m.setQuery("")
+	}
+	return tea.ExecProcess(m.deps.SSH(alias), func(err error) tea.Msg {
+		return sshDoneMsg{alias: alias, err: err}
+	})
+}
+
+// sshDone traite le retour de ssh. Le code 255 est l'erreur de ssh lui-même ; les
+// autres codes sont ceux de la dernière commande du shell distant.
+func (m *Model) sshDone(msg sshDoneMsg) tea.Cmd {
+	var exitErr *exec.ExitError
+	if msg.err != nil && !(errors.As(msg.err, &exitErr) && exitErr.ExitCode() != 255) {
+		return m.flash("ssh " + msg.alias + " a échoué : " + errText(msg.err))
+	}
+	m.st.MarkSeen(msg.alias, m.deps.Now())
+	if err := m.st.Save(); err != nil {
+		m.deps.OnError(err)
+	}
+	return m.flash("Connexion à " + msg.alias + " fermée")
+}
+
+func errText(err error) string {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		return "code " + strconv.Itoa(exitErr.ExitCode())
+	}
+	return err.Error()
+}
+
+// ---------- presse-papiers ----------
+
+func (m *Model) copy() tea.Cmd {
+	r, ok := m.cur()
+	if !ok || r.kind != rowHost {
+		return m.flash("Sélectionne un hôte pour copier sa commande")
+	}
+	text := "ssh " + r.h.Alias
+	if m.deps.Copy == nil || m.deps.Copy(text) != nil {
+		// Pas d'outil de presse-papiers local : on passe par le terminal (OSC 52).
+		return tea.Batch(tea.SetClipboard(text), m.flash("Copié : "+text))
+	}
+	return m.flash("Copié : " + text)
+}
+
+// ---------- toasts ----------
+
+func (m *Model) flash(text string) tea.Cmd {
+	m.toastID++
+	m.toast = text
+	id := m.toastID
+	return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return toastDoneMsg{id: id} })
+}

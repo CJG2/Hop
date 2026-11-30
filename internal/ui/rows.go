@@ -1,0 +1,83 @@
+package ui
+
+import (
+	"strings"
+
+	"github.com/CJG2/Hop/internal/inventory"
+)
+
+type rowKind int
+
+const (
+	rowCluster rowKind = iota
+	rowHost
+)
+
+// row est une ligne de l'arbre de gauche.
+type row struct {
+	kind   rowKind
+	c      *inventory.Cluster
+	h      *inventory.Host // nil pour un cluster
+	direct bool            // hôte trouvé par la recherche (et pas seulement via son cluster)
+}
+
+func (r row) key() string {
+	if r.kind == rowCluster {
+		return "c:" + strings.ToLower(r.c.Name)
+	}
+	return "h:" + strings.ToLower(r.h.Alias)
+}
+
+// buildRows calcule les lignes visibles, comme view() dans le prototype :
+//   - sans recherche, les clusters repliés cachent leurs hôtes ;
+//   - avec une recherche, un cluster trouvé (nom ou #tag) montre tous ses hôtes,
+//     sinon seuls les hôtes trouvés sont montrés, sous leur cluster déplié.
+func buildRows(inv *inventory.Inventory, query string, collapsed func(*inventory.Cluster) bool) []row {
+	q := strings.ToLower(strings.TrimSpace(query))
+	var rows []row
+	for _, c := range inv.Clusters {
+		cm := inventory.MatchCluster(c, q)
+		var hosts []row
+		for _, h := range c.Hosts {
+			hm := q == "" || cm || inventory.MatchHost(h, q)
+			if hm {
+				hosts = append(hosts, row{kind: rowHost, c: c, h: h, direct: q != "" && !cm})
+			}
+		}
+		if len(hosts) == 0 && (c.Solo || q != "") {
+			continue
+		}
+		rows = append(rows, row{kind: rowCluster, c: c})
+		if q != "" || !collapsed(c) {
+			rows = append(rows, hosts...)
+		}
+	}
+	return rows
+}
+
+// pickIndex retrouve la sélection après un changement de lignes : même clé si elle est
+// encore visible ; sinon, pendant une recherche, le premier hôte trouvé ; sinon la
+// même position, bornée.
+func pickIndex(rows []row, key string, prev int, searching bool) int {
+	if len(rows) == 0 {
+		return -1
+	}
+	for i, r := range rows {
+		if r.key() == key {
+			return i
+		}
+	}
+	if searching {
+		for i, r := range rows {
+			if r.direct {
+				return i
+			}
+		}
+		for i, r := range rows {
+			if r.kind == rowHost {
+				return i
+			}
+		}
+	}
+	return min(max(prev, 0), len(rows)-1)
+}
