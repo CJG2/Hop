@@ -33,7 +33,7 @@ func (m *Model) render() string {
 	if m.help {
 		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.helpBox())
 	} else {
-		leftW := m.w * 55 / 100
+		leftW := m.w * 58 / 100
 		rightW := m.w - leftW - 1
 		body = lipgloss.JoinHorizontal(lipgloss.Top,
 			m.panel(m.listLines(leftW-4), leftW),
@@ -61,6 +61,9 @@ func (m *Model) panel(lines []string, w int) string {
 func (m *Model) header() string {
 	n, nc := len(m.inv.Hosts()), m.inv.RealClusters()
 	sum := plural(n, "hôte", "hôtes") + " · " + plural(nc, "cluster", "clusters")
+	if up, down := m.counts(); up+down > 0 {
+		sum += " · " + strconv.Itoa(up) + "/" + strconv.Itoa(n) + " joignables"
+	}
 	left := stAccent.Render("◆ hop") + "  " + stDim.Render(sum)
 	right := stDim.Render("? aide")
 	return left + strings.Repeat(" ", max(1, m.w-lipgloss.Width(left)-lipgloss.Width(right))) + right
@@ -89,13 +92,33 @@ func (m *Model) searchBox() string {
 				n++
 			}
 		}
-		hint = stDim.Render(plural(n, "résultat", "résultats") + " · Esc effacer")
+		hint = stDim.Render(plural(n, "résultat", "résultats")+" · Esc effacer") + "   "
 	}
+	hint += m.scopePills()
 	inner := m.w - 4
 	gap := max(1, inner-lipgloss.Width(content)-lipgloss.Width(hint))
 	line := ansi.Truncate(content+strings.Repeat(" ", gap)+hint, inner, "…")
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
 		Padding(0, 1).Width(m.w).Render(line)
+}
+
+// scopePills affiche le filtre Tab : « Tous 12  Joignables 9  Injoignables 3 ».
+func (m *Model) scopePills() string {
+	up, down := m.counts()
+	pills := []struct {
+		label string
+		n     int
+	}{{"Tous", len(m.inv.Hosts())}, {"Joignables", up}, {"Injoignables", down}}
+	parts := make([]string, len(pills))
+	for i, p := range pills {
+		txt := p.label + " " + strconv.Itoa(p.n)
+		if scope(i) == m.scope {
+			parts[i] = lipgloss.NewStyle().Foreground(colBright).Background(lipgloss.Color("#1f2937")).Bold(true).Render(" " + txt + " ")
+		} else {
+			parts[i] = stDim.Render(" " + txt + " ")
+		}
+	}
+	return strings.Join(parts, " ")
 }
 
 func (m *Model) footer() string {
@@ -109,7 +132,7 @@ func (m *Model) footer() string {
 	case m.searching:
 		keys = [][2]string{{"tape", "filtrer"}, {"↑↓", "choisir"}, {"⏎", "ouvrir"}, {"Esc", "effacer / sortir"}}
 	default:
-		keys = [][2]string{{"↑↓ j/k", "naviguer"}, {"←→", "plier"}, {"⏎", "se connecter"}, {"/", "chercher"}, {"y", "copier"}, {"?", "aide"}, {"q", "quitter"}}
+		keys = [][2]string{{"↑↓", "naviguer"}, {"⏎", "connecter"}, {"/", "chercher"}, {"p", "ping"}, {"P", "tout"}, {"Tab", "filtre"}, {"y", "copier"}, {"?", "aide"}, {"q", "quitter"}}
 	}
 	parts := make([]string, len(keys))
 	for i, k := range keys {
@@ -166,7 +189,7 @@ func (m *Model) rowLine(r row, sel bool, q string, w int) string {
 	var line string
 	if r.kind == rowCluster {
 		caret := "▾"
-		if q == "" && m.collapsed(r.c) {
+		if !m.forcedOpen() && m.collapsed(r.c) {
 			caret = "▸"
 		}
 		name := c.st(stSky.Bold(true)).Render(r.c.Name)
@@ -179,20 +202,27 @@ func (m *Model) rowLine(r row, sel bool, q string, w int) string {
 		for _, t := range r.c.Tags {
 			line += c.st(stTag).Render("  #" + t)
 		}
+		txt, col := m.reachSum(r.c.Hosts)
+		reach := c.st(lipgloss.NewStyle().Foreground(col)).Render(txt)
+		if gap := w - lipgloss.Width(line) - lipgloss.Width(reach); gap >= 2 {
+			line += c.st(lipgloss.NewStyle()).Render(strings.Repeat(" ", gap)) + reach
+		}
 	} else {
 		h := r.h
-		ipW, lastW := 16, 14
-		nameW := max(8, w-4-ipW-lastW)
-		if w < 50 {
-			lastW, nameW = 0, max(8, w-4-ipW)
+		ipW, stW, lastW := 16, 12, 14
+		if w-4-ipW-stW-lastW < 12 { // on garde de la place pour le nom avant tout
+			lastW = 0
 		}
+		nameW := max(8, w-4-ipW-stW-lastW)
 		hq := ""
 		if r.direct {
 			hq = q
 		}
-		line = c.st(stDim).Render("  ○ ") +
+		ch, col, txt := statusMark(m.status(h))
+		line = c.st(lipgloss.NewStyle().Foreground(col)).Render("  "+ch+" ") +
 			pad(c, c.marked(fit(h.Alias, nameW-1), hq, stText), nameW) +
-			pad(c, c.marked(fit(h.Addr(), ipW-1), hq, stDim), ipW)
+			pad(c, c.marked(fit(h.Addr(), ipW-1), hq, stDim), ipW) +
+			pad(c, c.st(lipgloss.NewStyle().Foreground(col)).Render(fit(txt, stW-1)), stW)
 		if lastW > 0 {
 			line += c.st(stDim).Render(fit(m.lastSeen(h), lastW))
 		}
@@ -248,9 +278,18 @@ func (m *Model) hostDetail(h *inventory.Host, w int) []string {
 	if key == "" {
 		key = stDim.Render("clés par défaut de ssh")
 	}
+	ch, col, txt := statusMark(m.status(h))
+	switch s := m.status(h); s.state {
+	case pingUnknown:
+		txt = "non testé · p pour pinger"
+	case pingDown:
+		txt = "injoignable · " + s.reason
+	case pingUp:
+		txt = "joignable · " + txt
+	}
 	lines := []string{
 		stDim.Render(parent + " ›"),
-		ansi.Truncate(stBright.Bold(true).Render(h.Alias), w, "…"),
+		stBright.Bold(true).Render(h.Alias) + "  " + lipgloss.NewStyle().Foreground(col).Render(ch+" "+txt),
 		ansi.Truncate(stText.Render(h.User+"@"+h.Addr()+":"+h.PortOrDefault()), w, "…"),
 		"",
 		field("clé", key, w),
@@ -279,7 +318,12 @@ func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
 	if rng := ipRange(c.Hosts); rng != "" {
 		sub += " · " + rng
 	}
-	lines := []string{title, stSky.Bold(true).Render(c.Name), ansi.Truncate(stDim.Render(sub), w, "…")}
+	reach, rcol := m.reachSum(c.Hosts)
+	lines := []string{
+		title,
+		stSky.Bold(true).Render(c.Name) + "  " + lipgloss.NewStyle().Foreground(rcol).Render(reach),
+		stDim.Render(sub),
+	}
 	if len(c.Tags) > 0 {
 		lines = append(lines, stTag.Render("#"+strings.Join(c.Tags, " #")))
 	}
@@ -289,13 +333,15 @@ func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
 		nameW = max(nameW, lipgloss.Width(h.Alias))
 	}
 	for _, h := range c.Hosts {
-		l := stDim.Render("○ ") + stText.Render(fmt.Sprintf("%-*s", nameW+2, h.Alias)) +
-			stDim.Render(fmt.Sprintf("%-16s", h.Addr())+m.lastSeen(h))
-		lines = append(lines, ansi.Truncate(l, w, "…"))
+		ch, col, txt := statusMark(m.status(h))
+		st := lipgloss.NewStyle().Foreground(col)
+		l := st.Render(ch+" ") + stText.Render(fmt.Sprintf("%-*s", nameW+2, h.Alias)) +
+			stDim.Render(fmt.Sprintf("%-16s", h.Addr())) + st.Render(fmt.Sprintf("%-13s", txt)) + stDim.Render(m.lastSeen(h))
+		lines = append(lines, l)
 	}
-	hint := "⏎ replier/déplier"
+	hint := "⏎ replier/déplier · p pinger le cluster"
 	if c.Solo {
-		hint = "⏎ replier/déplier · « sans cluster » regroupe les hôtes isolés"
+		hint = "⏎ replier/déplier · p pinger ces hôtes"
 	}
 	return append(lines, "", ansi.Truncate(stDim.Render(hint), w, "…"))
 }
@@ -336,8 +382,9 @@ func (m *Model) helpBox() string {
 	}{
 		{"Navigation", [][2]string{{"↑↓  j/k", "monter / descendre"}, {"g / G", "début / fin"}, {"PgUp/PgDn", "page précédente / suivante"}, {"←  h", "remonter au cluster, puis replier"}, {"→  l", "déplier le cluster"}, {"⏎", "se connecter (hôte) · plier/déplier (cluster)"}}},
 		{"Recherche", [][2]string{{"/", "chercher : hôte, cluster, IP, #tag, @user"}, {"↑↓", "choisir un résultat sans quitter la recherche"}, {"Esc", "effacer, puis sortir de la recherche"}, {"Ctrl+U / Ctrl+W", "effacer tout / le dernier mot"}}},
+		{"Ping", [][2]string{{"p", "pinger l’hôte, ou tout le cluster sélectionné"}, {"P", "pinger tous les hôtes"}, {"Tab / Maj+Tab", "filtre : tous, joignables, injoignables"}, {"Esc", "revenir au filtre « tous »"}}},
 		{"Divers", [][2]string{{"y", "copier la commande ssh"}, {"?", "afficher / masquer cette aide"}, {"q  Ctrl+C", "quitter"}}},
-		{"Bientôt", [][2]string{{"p / P", "pinger (étape 2)"}, {"→ sur un hôte", "conteneurs Docker (étape 3)"}, {"a c e d", "ajouter, créer, éditer, supprimer (étape 4)"}, {"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
+		{"Bientôt", [][2]string{{"→ sur un hôte", "conteneurs Docker (étape 3)"}, {"a c e d", "ajouter, créer, éditer, supprimer (étape 4)"}, {"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
 	}
 	var b strings.Builder
 	b.WriteString(stAccent.Render("Raccourcis clavier") + "\n")

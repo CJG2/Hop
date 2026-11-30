@@ -12,16 +12,19 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CJG2/Hop/internal/inventory"
+	"github.com/CJG2/Hop/internal/probe"
 	"github.com/CJG2/Hop/internal/state"
 )
 
 // Deps regroupe ce qui touche au monde extérieur, pour pouvoir le remplacer en test.
 type Deps struct {
-	Now     func() time.Time
-	SSH     func(alias string) *exec.Cmd // commande lancée par Entrée sur un hôte
-	Copy    func(text string) error      // presse-papiers ; une erreur bascule sur OSC 52
-	Home    string                       // pour afficher « ~ » dans les chemins
-	OnError func(error)                  // erreurs non bloquantes (sauvegarde de l'état…)
+	Now      func() time.Time
+	SSH      func(alias string) *exec.Cmd         // commande lancée par Entrée sur un hôte
+	Copy     func(text string) error              // presse-papiers ; une erreur bascule sur OSC 52
+	Ping     func(host, port string) probe.Result // test de joignabilité (bloquant)
+	Home     string                               // pour afficher « ~ » dans les chemins
+	OnError  func(error)                          // erreurs non bloquantes (sauvegarde de l'état…)
+	ToastTTL time.Duration                        // durée d'affichage des messages (défaut 3 s)
 }
 
 type Model struct {
@@ -37,6 +40,10 @@ type Model struct {
 	query     string
 	searching bool
 	help      bool
+	scope     scope
+
+	statuses map[string]*hostStatus // alias en minuscules → joignabilité
+	pingGen  int
 
 	toast   string
 	toastID int
@@ -59,7 +66,10 @@ func New(inv *inventory.Inventory, st *state.State, deps Deps) *Model {
 	if deps.OnError == nil {
 		deps.OnError = func(error) {}
 	}
-	m := &Model{inv: inv, st: st, deps: deps, w: 100, h: 30}
+	if deps.ToastTTL == 0 {
+		deps.ToastTTL = 3 * time.Second
+	}
+	m := &Model{inv: inv, st: st, deps: deps, w: 100, h: 30, statuses: map[string]*hostStatus{}}
 	m.refresh()
 	for i, r := range m.rows {
 		if r.kind == rowHost {
@@ -76,9 +86,16 @@ func (m *Model) Init() tea.Cmd { return nil }
 
 func (m *Model) collapsed(c *inventory.Cluster) bool { return m.st.IsCollapsed(c.Name) }
 
+// forcedOpen : pendant une recherche ou un filtre, tous les clusters sont dépliés.
+func (m *Model) forcedOpen() bool { return m.query != "" || m.scope != scopeAll }
+
 // refresh recalcule les lignes et replace la sélection.
 func (m *Model) refresh() {
-	m.rows = buildRows(m.inv, m.query, m.collapsed)
+	var keep func(*inventory.Host) bool
+	if m.scope != scopeAll {
+		keep = m.inScope
+	}
+	m.rows = buildRows(m.inv, m.query, m.collapsed, keep)
 	m.setSel(pickIndex(m.rows, m.selKey, m.sel, strings.TrimSpace(m.query) != ""))
 }
 
@@ -141,6 +158,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.key(msg)
 	case sshDoneMsg:
 		return m, m.sshDone(msg)
+	case pingMsg:
+		m.pingDone(msg)
 	case toastDoneMsg:
 		if msg.id == m.toastID {
 			m.toast = ""
@@ -191,9 +210,20 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.help = true
 	case "y":
 		return m.copy()
+	case "p":
+		return m.pingSel()
+	case "P":
+		return m.pingAll()
+	case "tab":
+		m.cycleScope(1)
+	case "shift+tab":
+		m.cycleScope(-1)
 	case "esc":
 		if m.query != "" {
 			m.setQuery("")
+		} else if m.scope != scopeAll {
+			m.scope = scopeAll
+			m.refresh()
 		}
 	}
 	return nil
@@ -255,7 +285,7 @@ func (m *Model) left() {
 	}
 	if r.kind == rowHost {
 		m.selectKey(row{kind: rowCluster, c: r.c}.key())
-	} else if m.query == "" && !m.collapsed(r.c) {
+	} else if !m.forcedOpen() && !m.collapsed(r.c) {
 		m.setCollapsed(r.c, true)
 	}
 }
@@ -266,7 +296,7 @@ func (m *Model) right() tea.Cmd {
 		return nil
 	}
 	if r.kind == rowCluster {
-		if m.query == "" && m.collapsed(r.c) {
+		if !m.forcedOpen() && m.collapsed(r.c) {
 			m.setCollapsed(r.c, false)
 		} else {
 			m.setSel(m.sel + 1)
@@ -282,7 +312,7 @@ func (m *Model) enter() tea.Cmd {
 		return nil
 	}
 	if r.kind == rowCluster {
-		if m.query == "" {
+		if !m.forcedOpen() {
 			m.setCollapsed(r.c, !m.collapsed(r.c))
 		}
 		return nil
@@ -311,6 +341,11 @@ func (m *Model) sshDone(msg sshDoneMsg) tea.Cmd {
 		return m.flash("ssh " + msg.alias + " a échoué : " + errText(msg.err))
 	}
 	m.st.MarkSeen(msg.alias, m.deps.Now())
+	// La session a abouti : l'hôte est joignable, même sans ping.
+	if s := m.statusRef(msg.alias); s.state != pingUp {
+		s.state, s.reason = pingUp, ""
+		m.refresh()
+	}
 	if err := m.st.Save(); err != nil {
 		m.deps.OnError(err)
 	}
@@ -346,5 +381,5 @@ func (m *Model) flash(text string) tea.Cmd {
 	m.toastID++
 	m.toast = text
 	id := m.toastID
-	return tea.Tick(3*time.Second, func(time.Time) tea.Msg { return toastDoneMsg{id: id} })
+	return tea.Tick(m.deps.ToastTTL, func(time.Time) tea.Msg { return toastDoneMsg{id: id} })
 }

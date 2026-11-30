@@ -66,7 +66,10 @@ func newFixture(t *testing.T) *fixture {
 		Now:  func() time.Time { return now },
 		SSH:  func(a string) *exec.Cmd { f.ran = append(f.ran, a); return exec.Command("true") },
 		Copy: func(s string) error { f.copied = append(f.copied, s); return nil },
+		Ping: fakePing,
 		Home: "/home/c",
+		// Messages éphémères quasi instantanés, pour pouvoir exécuter les commandes en test.
+		ToastTTL: time.Millisecond,
 	})
 	f.m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
 	return f
@@ -105,6 +108,10 @@ func keyMsg(k string) tea.KeyPressMsg {
 		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "ctrl+u":
 		return tea.KeyPressMsg{Code: 'u', Mod: tea.ModCtrl}
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}
+	case "shift+tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift}
 	}
 	r := []rune(k)[0]
 	return tea.KeyPressMsg{Code: r, Text: k}

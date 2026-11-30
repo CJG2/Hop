@@ -31,24 +31,29 @@ func (r row) key() string {
 // buildRows calcule les lignes visibles, comme view() dans le prototype :
 //   - sans recherche, les clusters repliés cachent leurs hôtes ;
 //   - avec une recherche, un cluster trouvé (nom ou #tag) montre tous ses hôtes,
-//     sinon seuls les hôtes trouvés sont montrés, sous leur cluster déplié.
-func buildRows(inv *inventory.Inventory, query string, collapsed func(*inventory.Cluster) bool) []row {
+//     sinon seuls les hôtes trouvés sont montrés, sous leur cluster déplié ;
+//   - keep (filtre Tab, nil = tous) retire des hôtes ; les clusters vides disparaissent.
+func buildRows(inv *inventory.Inventory, query string, collapsed func(*inventory.Cluster) bool, keep func(*inventory.Host) bool) []row {
 	q := strings.ToLower(strings.TrimSpace(query))
 	var rows []row
 	for _, c := range inv.Clusters {
 		cm := inventory.MatchCluster(c, q)
 		var hosts []row
 		for _, h := range c.Hosts {
+			if keep != nil && !keep(h) {
+				continue
+			}
 			hm := q == "" || cm || inventory.MatchHost(h, q)
 			if hm {
 				hosts = append(hosts, row{kind: rowHost, c: c, h: h, direct: q != "" && !cm})
 			}
 		}
-		if len(hosts) == 0 && (c.Solo || q != "") {
+		filtered := keep != nil
+		if len(hosts) == 0 && (c.Solo || q != "" || filtered) {
 			continue
 		}
 		rows = append(rows, row{kind: rowCluster, c: c})
-		if q != "" || !collapsed(c) {
+		if q != "" || filtered || !collapsed(c) {
 			rows = append(rows, hosts...)
 		}
 	}

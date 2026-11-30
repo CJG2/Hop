@@ -13,10 +13,12 @@ import (
 	"os/exec"
 	"os/user"
 	"text/tabwriter"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/CJG2/Hop/internal/inventory"
+	"github.com/CJG2/Hop/internal/probe"
 	"github.com/CJG2/Hop/internal/sshconfig"
 	"github.com/CJG2/Hop/internal/state"
 	"github.com/CJG2/Hop/internal/ui"
@@ -65,6 +67,7 @@ func run(path string) error {
 	m := ui.New(inv, state.Load(dir), ui.Deps{
 		SSH:     sshCommand,
 		Copy:    copyToClipboard,
+		Ping:    probe.New(3*time.Second, 16).Ping,
 		Home:    home,
 		OnError: func(err error) { saveErr = err },
 	})
