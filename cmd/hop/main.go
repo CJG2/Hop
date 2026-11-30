@@ -32,7 +32,10 @@ import (
 	"github.com/CJG2/Hop/internal/ui"
 )
 
-const usage = "usage : hop [check [~/.ssh/config]]"
+const usage = "usage : hop [check [~/.ssh/config] | --version]"
+
+// version est fixée à la compilation (make install : -ldflags "-X main.version=…").
+var version = "dev"
 
 func main() {
 	args := os.Args[1:]
@@ -54,6 +57,9 @@ func main() {
 			path = args[1]
 		}
 		err = check(path)
+	case args[0] == "-v" || args[0] == "--version" || args[0] == "version":
+		fmt.Println("hop", version)
+		return
 	case args[0] == "-h" || args[0] == "--help" || args[0] == "help":
 		fmt.Println(usage)
 		return

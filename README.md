@@ -4,14 +4,38 @@ Client SSH en TUI, pensé pour remplacer sshm : arbre cluster › hôtes lu depu
 `~/.ssh/config`, recherche unique, connexion au clavier. Le comportement de
 référence est décrit par `hop-prototype.html` (à ouvrir dans un navigateur).
 
+## Installation
+
 ```sh
-go install ./cmd/hop        # installe le binaire hop (recommandé : les onglets relancent ce binaire)
-hop                         # interface (onglets tmux si tmux est installé)
-HOP_NO_TMUX=1 hop           # sans onglets : ssh en plein écran puis retour à la liste
-go run ./cmd/hop            # interface
-go run ./cmd/hop check      # lit la config, liste les hôtes, vérifie la réécriture (n'écrit rien)
-go test ./...
+git clone https://github.com/CJG2/Hop.git
+cd Hop
+./install.sh
 ```
+
+Le script vérifie Go (et propose de l'installer avec Homebrew s'il manque), recommande
+tmux (onglets, Ctrl+G), installe `hop` puis ajoute le dossier des binaires Go à ton `PATH`
+si besoin. Ouvre ensuite un nouveau terminal et tape `hop`.
+
+Mettre à jour : `git pull && make install`. Désinstaller : `make uninstall`.
+
+## Utilisation
+
+```sh
+hop                         # interface (onglets tmux si tmux est installé)
+hop check                   # lit la config, liste les hôtes, vérifie la réécriture (n'écrit rien)
+hop --version
+HOP_NO_TMUX=1 hop           # sans onglets : ssh en plein écran puis retour à la liste
+```
+
+## Développement
+
+```sh
+make build                  # ./hop
+make test                   # go test ./...
+go run ./cmd/hop            # sans installer
+```
+
+## Fonctionnement
 
 - `~/.ssh/config` et ses `Include` restent la source de vérité.
 - Clusters déduits du suffixe numérique (`ssh-nova-prod1…4` → `nova-prod`, à partir de 2 hôtes),
