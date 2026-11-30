@@ -93,18 +93,17 @@ func (t *Tmux) Open(key, kind, name string, argv []string) error {
 			return err
 		}
 	}
-	args := []string{"new-window", "-P", "-F", "#{window_id}", "-t", Name + ":", "-n", name}
-	id, err := t.run(append(append(args, "--"), argv...)...)
-	if err != nil {
-		return err
-	}
+	// Création et réglages en une seule commande tmux (séparateur « ; ») : ils
+	// s'appliquent avant que la fenêtre puisse disparaître, même si sa commande se
+	// termine aussitôt.
 	icon := icons[kind]
+	args := []string{"new-window", "-t", Name + ":", "-n", name, "--"}
+	args = append(args, argv...)
 	for _, kv := range [][2]string{{keyOption, key}, {"@hop_icon", icon[0]}, {"@hop_icolor", icon[1]}} {
-		if _, err := t.run("set-option", "-w", "-t", id, kv[0], kv[1]); err != nil {
-			return err
-		}
+		args = append(args, ";", "set-option", "-w", kv[0], kv[1])
 	}
-	return nil
+	_, err = t.run(args...)
+	return err
 }
 
 // Count renvoie le nombre de sessions ouvertes (sans la liste).
