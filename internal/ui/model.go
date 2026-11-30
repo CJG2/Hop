@@ -33,6 +33,7 @@ type Deps struct {
 	DefaultUser string  // utilisateur local, proposé pour un nouvel hôte
 	// Sessions ouvre les sessions dans des onglets (tmux) ; nil : plein écran puis retour.
 	Sessions Sessions
+	InTmux   bool          // Hop tourne dans son tmux (le fond est posé par tmux)
 	Home     string        // pour afficher « ~ » dans les chemins
 	OnError  func(error)   // erreurs non bloquantes (sauvegarde de l'état…)
 	ToastTTL time.Duration // durée d'affichage des messages (défaut 3 s)
@@ -74,7 +75,7 @@ type Model struct {
 
 // Sessions gère les onglets de sessions (implémenté par session.Tmux).
 type Sessions interface {
-	Open(key, name string, argv []string) error
+	Open(key, kind, name string, argv []string) error
 	Count() int
 	Last() error
 	KillAll() error
@@ -433,7 +434,7 @@ func (m *Model) connect(h *inventory.Host) tea.Cmd {
 		m.setQuery("")
 	}
 	if m.deps.Sessions != nil {
-		return m.openSession("host:"+strings.ToLower(alias), session("host", alias), m.deps.SSH(alias).Args, alias)
+		return m.openSession("host:"+strings.ToLower(alias), "host", alias, m.deps.SSH(alias).Args, alias)
 	}
 	return tea.ExecProcess(m.deps.SSH(alias), func(err error) tea.Msg {
 		return sshDoneMsg{alias: alias, err: err}
@@ -441,9 +442,9 @@ func (m *Model) connect(h *inventory.Host) tea.Cmd {
 }
 
 // openSession ouvre (ou rouvre) un onglet ; alias non vide : on note la connexion.
-func (m *Model) openSession(key, name string, argv []string, alias string) tea.Cmd {
+func (m *Model) openSession(key, kind, name string, argv []string, alias string) tea.Cmd {
 	s := m.deps.Sessions
-	return func() tea.Msg { return sessionMsg{alias: alias, err: s.Open(key, name, argv)} }
+	return func() tea.Msg { return sessionMsg{alias: alias, err: s.Open(key, kind, name, argv)} }
 }
 
 func (m *Model) sessionOpened(msg sessionMsg) tea.Cmd {
@@ -457,12 +458,6 @@ func (m *Model) sessionOpened(msg sessionMsg) tea.Cmd {
 		}
 	}
 	return nil
-}
-
-// session nomme un onglet : « ● ssh-nova-rec1 », « ▣ nova-rec1 › iam-v2/web », « ≡ … ».
-func session(kind, name string) string {
-	icon := map[string]string{"host": "●", "exec": "▣", "logs": "≡"}[kind]
-	return icon + " " + name
 }
 
 // quit ferme Hop ; avec des sessions ouvertes, on demande confirmation (elles seront fermées).

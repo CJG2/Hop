@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
 
@@ -9,12 +10,17 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/inventory"
 	"github.com/CJG2/Hop/internal/state"
 )
 
-// Hauteurs fixes : en-tête (1) + recherche (3) + pied (1) ; bordures des panneaux (2).
+// Mise en page (hauteurs) : en-tête 1 · recherche 3 · panneaux · barre de touches 1.
+// Les panneaux ont un cadre (2 lignes) : la liste affiche m.h-7 lignes.
 const chromeRows = 1 + 3 + 1 + 2
+
+// Marge latérale, comme le padding du prototype.
+const margin = 1
 
 func (m *Model) listHeight() int { return max(1, m.h-chromeRows) }
 
@@ -22,6 +28,9 @@ func (m *Model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
 	v.WindowTitle = "hop"
+	if !m.deps.InTmux {
+		v.BackgroundColor = colBg // dans tmux, c'est la configuration qui pose le fond
+	}
 	return v
 }
 
@@ -29,256 +38,242 @@ func (m *Model) render() string {
 	if m.w < 60 || m.h < 12 {
 		return stDim.Render("hop : agrandis le terminal (60×12 minimum)")
 	}
-	var body string
-	if m.form != nil {
-		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.formBox())
-	} else if m.help {
-		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.helpBox())
-	} else {
-		leftW := m.leftWidth()
-		rightW := m.w - leftW - 1
-		body = lipgloss.JoinHorizontal(lipgloss.Top,
-			m.panel(m.listLines(leftW-4), leftW),
-			" ",
-			m.panel(m.detailLines(rightW-4), rightW))
+	W := m.w - 2*margin
+	var rows []string
+	rows = append(rows, m.header(W))
+	rows = append(rows, m.searchRow(W)...)
+	leftW := m.leftWidth()
+	rightW := W - leftW - 1
+	left := m.panel(m.listLines(leftW-4), leftW, m.listBorder())
+	right := m.panel(m.detailLines(rightW-4, m.h-7), rightW, colBorder)
+	for i := range left {
+		rows = append(rows, left[i]+" "+right[i])
 	}
-	return strings.Join([]string{m.header(), m.searchBox(), body, m.footer()}, "\n")
+	rows = append(rows, m.keybar(W))
+	pad := strings.Repeat(" ", margin)
+	for i := range rows {
+		rows[i] = pad + padTo(rows[i], W) + pad
+	}
+	base := strings.Join(rows, "\n")
+
+	layers := []*lipgloss.Layer{lipgloss.NewLayer(base)}
+	if over, x, y := m.overlay(); over != "" {
+		layers = append(layers, lipgloss.NewLayer(over).X(x).Y(y).Z(1))
+	}
+	if m.toast != "" {
+		t := m.toastBox()
+		layers = append(layers, lipgloss.NewLayer(t).X(m.w-margin-lipgloss.Width(t)-1).Y(m.h-1-lipgloss.Height(t)).Z(2))
+	}
+	if len(layers) == 1 {
+		return base
+	}
+	return lipgloss.NewCompositor(layers...).Render()
 }
 
-// leftWidth : l'arbre prend la place dont il a besoin (nom le plus long + colonnes),
-// entre 40 % et 58 % de la largeur ; le reste va au détail et aux conteneurs.
+// panel encadre des lignes (largeur extérieure w) sur toute la hauteur des panneaux.
+func (m *Model) panel(lines []string, w int, border color.Color) []string {
+	return box(lines, w-4, m.h-7, border, nil)
+}
+
+func (m *Model) listBorder() color.Color {
+	if m.pane == paneCtr {
+		return colBorder
+	}
+	return colListBorder
+}
+
+// leftWidth : l'arbre prend la place dont il a besoin, entre 40 % et 52 % (proportions
+// du prototype : 1,08 pour la liste, 1 pour le détail).
 func (m *Model) leftWidth() int {
 	longest := 0
 	for _, h := range m.inv.Hosts() {
 		longest = max(longest, lipgloss.Width(h.Alias))
 	}
-	need := 4 + 4 + longest + 2 + 16 + 12 + 14 // cadre, pastille, nom, IP, statut, vue
-	return min(max(need, m.w*40/100), m.w*58/100)
+	W := m.w - 2*margin
+	need := 4 + 4 + longest + 2 + m.addrWidth() + 2 + 12 + 13
+	return min(max(need, W*40/100), W*52/100)
 }
 
-// panel encadre des lignes déjà à la bonne largeur intérieure (w-4).
-func (m *Model) panel(lines []string, w int) string {
-	h := m.h - 5 - 2
-	for len(lines) < h {
-		lines = append(lines, "")
-	}
-	// Une ligne trop longue serait repliée par lipgloss et décalerait le cadre.
-	for i := range lines[:h] {
-		lines[i] = ansi.Truncate(lines[i], w-4, "…")
-	}
-	return stPanel.Width(w).Height(h + 2).Render(strings.Join(lines[:h], "\n"))
-}
+// ---------- en-tête, recherche, barre de touches ----------
 
-// ---------- en-tête, recherche, pied ----------
-
-func (m *Model) header() string {
+func (m *Model) header(w int) string {
 	n, nc := len(m.inv.Hosts()), m.inv.RealClusters()
 	sum := plural(n, "hôte", "hôtes") + " · " + plural(nc, "cluster", "clusters")
-	if n, known := m.ctrCount(m.inv.Hosts()); known {
-		sum += " · " + plural(n, "conteneur", "conteneurs")
+	if ctrs, known := m.ctrCount(m.inv.Hosts()); known {
+		sum += " · " + plural(ctrs, "conteneur", "conteneurs")
 	}
 	if up, down := m.counts(); up+down > 0 {
 		sum += " · " + strconv.Itoa(up) + "/" + strconv.Itoa(n) + " joignables"
 	}
-	left := stAccent.Render("◆ hop") + "  " + stDim.Render(sum)
-	right := stDim.Render("? aide")
-	return left + strings.Repeat(" ", max(1, m.w-lipgloss.Width(left)-lipgloss.Width(right))) + right
+	return spread(stAccent.Render("◆ hop")+"  "+stDim.Render(sum), stDim.Render("? aide"), w)
 }
 
-func (m *Model) searchBox() string {
-	border := colBorder
-	if m.searching {
-		border = colAccent
-	}
-	content := stAccent.Render("/") + " "
-	switch {
-	case m.query != "":
-		content += stBright.Render(m.query)
-	case !m.searching:
-		content += stDim.Render("chercher : hôte, cluster, IP, #tag, @user, conteneur, image")
-	}
-	if m.searching {
-		content += lipgloss.NewStyle().Background(colKeyChip).Render(" ")
-	}
-	hint := ""
-	if q := strings.TrimSpace(m.query); q != "" {
-		n := 0
-		for _, r := range m.rows {
-			if r.kind == rowHost {
-				n++
-			}
-		}
-		hint = stDim.Render(plural(n, "résultat", "résultats")+" · Esc effacer") + "   "
-	}
-	hint += m.scopePills()
-	inner := m.w - 4
-	gap := max(1, inner-lipgloss.Width(content)-lipgloss.Width(hint))
-	line := ansi.Truncate(content+strings.Repeat(" ", gap)+hint, inner, "…")
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(border).
-		Padding(0, 1).Width(m.w).Render(line)
-}
-
-// scopePills affiche le filtre Tab : « Tous 12  Joignables 9  Injoignables 3 ».
-func (m *Model) scopePills() string {
+// searchRow : la recherche encadrée, puis les filtres Tab en pastilles encadrées.
+func (m *Model) searchRow(w int) []string {
 	up, down := m.counts()
 	pills := []struct {
 		label string
 		n     int
 	}{{"Tous", len(m.inv.Hosts())}, {"Joignables", up}, {"Injoignables", down}}
-	parts := make([]string, len(pills))
+	var pillBoxes [][]string
+	pillsW := 0
 	for i, p := range pills {
 		txt := p.label + " " + strconv.Itoa(p.n)
+		border, body := colBorder, stDim.Render(txt)
+		var bg color.Color
 		if scope(i) == m.scope {
-			parts[i] = lipgloss.NewStyle().Foreground(colBright).Background(lipgloss.Color("#1f2937")).Bold(true).Render(" " + txt + " ")
-		} else {
-			parts[i] = stDim.Render(" " + txt + " ")
+			border, body, bg = colAccent, fg(colBright).Render(txt), colSoft
+		}
+		pillBoxes = append(pillBoxes, box([]string{body}, lipgloss.Width(txt), 1, border, bg))
+		pillsW += lipgloss.Width(txt) + 4 + 1
+	}
+
+	searchW := w - pillsW - 4 // intérieur de la boîte de recherche
+	border := colBorder
+	if m.searching {
+		border = colAccent
+	}
+	content := stAccent.Render("/") + "  "
+	switch {
+	case m.query != "":
+		content += stBright.Render(m.query)
+	case !m.searching:
+		content += stDim.Render("chercher : hôte, cluster, IP, conteneur, image docker…")
+	}
+	if m.searching {
+		content += lipgloss.NewStyle().Background(colKeyChip).Render(" ")
+	}
+	hint := "appuie sur /"
+	if m.searching {
+		hint = "↑↓ ⏎ · Esc sortir"
+	}
+	if q := strings.TrimSpace(m.query); q != "" {
+		n := 0
+		for _, r := range m.rows {
+			if r.kind != rowCluster {
+				n++
+			}
+		}
+		hint = plural(n, "résultat", "résultats") + " · " + hint
+	}
+	search := box([]string{spread(content, stDim.Render(hint), searchW)}, searchW, 1, border, nil)
+
+	out := make([]string, 3)
+	for i := range out {
+		out[i] = search[i]
+		for _, p := range pillBoxes {
+			out[i] += " " + p[i]
 		}
 	}
-	return strings.Join(parts, " ")
+	return out
 }
 
-func (m *Model) footer() string {
-	if m.toast != "" {
-		return ansi.Truncate(stSky.Render("› "+m.toast), m.w, "…")
-	}
+// keybar : les raccourcis du moment, en pastilles (comme la barre du prototype).
+func (m *Model) keybar(w int) string {
 	var keys [][2]string
 	switch {
-	case m.form != nil && m.form.kind == formQuit:
-		keys = [][2]string{{"y", "quitter"}, {"n Esc", "rester"}}
-	case m.form != nil && m.form.kind == formDelete:
-		keys = [][2]string{{"y", "confirmer"}, {"n Esc", "annuler"}}
-	case m.form != nil:
-		keys = [][2]string{{"Tab ↑↓", "champ"}, {"←→", "choix"}, {"⏎", "enregistrer"}, {"Esc", "annuler"}}
-	case m.help:
-		keys = [][2]string{{"Esc", "fermer l’aide"}}
+	case m.form != nil || m.help:
+		keys = [][2]string{{"Esc", "fermer"}}
 	case m.searching:
-		keys = [][2]string{{"tape", "filtrer"}, {"↑↓", "choisir"}, {"⏎", "ouvrir"}, {"Esc", "effacer / sortir"}}
+		keys = [][2]string{{"↑↓", "choisir"}, {"⏎", "ouvrir"}, {"Esc", "effacer, puis sortir"}, {"Ctrl+U", "tout effacer"}}
 	case m.pane == paneCtr:
-		keys = [][2]string{{"↑↓", "conteneur"}, {"⏎", "shell"}, {"l", "logs"}, {"y", "copier docker exec"}, {"r", "docker ps"}, {"←", "retour"}}
+		keys = [][2]string{{"↑↓", "conteneur"}, {"⏎", "shell"}, {"l", "logs"}, {"y", "copier docker exec"}, {"r", "docker ps"}, {"←", "retour"}, {"?", "aide"}}
 	default:
-		keys = [][2]string{{"↑↓", "naviguer"}, {"⏎", "connecter"}, {"→", "conteneurs"}, {"/", "chercher"}, {"p", "ping"}, {"r", "docker ps"}, {"Tab", "filtre"}, {"?", "aide"}, {"q", "quitter"}}
+		keys = [][2]string{{"↑↓", "naviguer"}, {"→", "conteneurs"}, {"⏎", "connecter"}, {"/", "chercher"}, {"p", "ping"}, {"P", "tout pinger"},
+			{"a", "hôte"}, {"c", "cluster"}, {"e", "éditer"}, {"d", "supprimer"}, {"?", "aide"}}
 		if m.deps.Sessions != nil {
-			keys = append(keys[:len(keys)-2], [2]string{"Ctrl+G", "session"}, keys[len(keys)-2], keys[len(keys)-1])
-		}
-		if r, ok := m.cur(); ok && r.kind == rowCtr {
-			keys = [][2]string{{"⏎", "shell"}, {"l", "logs"}, {"→", "voir dans la liste"}, {"y", "copier docker exec"}, {"←", "nœud"}, {"Esc", "effacer"}}
+			keys = append(keys, [2]string{"Ctrl+G", "session"})
 		}
 	}
-	parts := make([]string, len(keys))
-	for i, k := range keys {
-		parts[i] = stKey.Render(k[0]) + " " + stDim.Render(k[1])
+	if l := chips(keys, w); len(l) > 0 {
+		return l[0]
 	}
-	return ansi.Truncate(strings.Join(parts, stDim.Render(" · ")), m.w, "…")
+	return ""
+}
+
+func (m *Model) toastBox() string {
+	w := min(lipgloss.Width(m.toast), m.w-12, 90)
+	return strings.Join(box([]string{fg(colBright).Render(fit(m.toast, w))}, w, 1, colToastBorder, colSoft), "\n")
 }
 
 // ---------- arbre ----------
 
 func (m *Model) listLines(w int) []string {
 	if len(m.rows) == 0 {
-		return []string{"", stDim.Render(" Rien ne correspond.") + "  " + stKey.Render("Esc") + stDim.Render(" effacer")}
+		return []string{"", stDim.Render("Rien ne correspond. ") + chip("Esc") + stDim.Render(" effacer · ") +
+			chip("a") + stDim.Render(" ajouter un hôte · ") + chip("c") + stDim.Render(" créer un cluster")}
 	}
 	q := strings.ToLower(strings.TrimSpace(m.query))
 	end := min(len(m.rows), m.offset+m.listHeight())
 	lines := make([]string, 0, end-m.offset)
 	for i := m.offset; i < end; i++ {
-		lines = append(lines, m.rowLine(m.rows[i], i == m.sel, q, w))
+		sel := i == m.sel
+		lines = append(lines, m.rowLine(m.rows[i], palette(sel, sel && m.pane == paneCtr), q, w))
 	}
 	return lines
 }
 
-// cell assemble des morceaux stylés, en ajoutant le fond de sélection si besoin.
-type cell struct {
-	sel bool
-}
-
-func (c cell) st(s lipgloss.Style) lipgloss.Style {
-	if c.sel {
-		return s.Foreground(colOnSel).Background(colAccent)
-	}
-	return s
-}
-
-// marked surligne la première occurrence de q dans txt.
-func (c cell) marked(txt, q string, base lipgloss.Style) string {
-	i := -1
-	if q != "" {
-		i = strings.Index(strings.ToLower(txt), q)
-	}
-	if i < 0 {
-		return c.st(base).Render(txt)
-	}
-	mark := stMark
-	if c.sel {
-		mark = lipgloss.NewStyle().Bold(true).Underline(true)
-	}
-	return c.st(base).Render(txt[:i]) + c.st(mark).Render(txt[i:i+len(q)]) + c.st(base).Render(txt[i+len(q):])
-}
-
-func (m *Model) rowLine(r row, sel bool, q string, w int) string {
-	c := cell{sel: sel}
-	var line string
-	if r.kind == rowCtr {
-		k := r.k
-		label := k.Label()
-		line = c.st(stDim).Render("      ↳ ") + c.st(lipgloss.NewStyle().Foreground(colGreen)).Render("▣ ") +
-			c.marked(fit(label, max(8, w-30)), q, stText) +
-			c.st(stDim).Render("  "+k.Tag+" · "+k.Uptime())
-		return pad(c, ansi.Truncate(line, w, "…"), w)
-	}
-	if r.kind == rowCluster {
+func (m *Model) rowLine(r row, p rowPal, q string, w int) string {
+	switch r.kind {
+	case rowCluster:
 		caret := "▾"
 		if !m.forcedOpen() && m.collapsed(r.c) {
 			caret = "▸"
 		}
-		name := c.st(stSky.Bold(true)).Render(r.c.Name)
+		nameCol := p.sky
 		if r.c.Solo {
-			name = c.st(stDim.Bold(true)).Render(r.c.Name)
-		} else if q != "" {
-			name = c.marked(r.c.Name, q, stSky.Bold(true))
+			nameCol = p.text
 		}
-		line = c.st(stDim).Render(caret+" ") + name + c.st(stDim).Render(" · "+strconv.Itoa(len(r.c.Hosts)))
+		left := fg(p.dim).Render(caret+" ") + p.marked(r.c.Name, q, nameCol, true) +
+			fg(p.dim).Render(" · "+plural(len(r.c.Hosts), "hôte", "hôtes"))
 		for _, t := range r.c.Tags {
-			line += c.st(stTag).Render("  #" + t)
+			left += fg(p.tag).Render("  #" + t)
 		}
 		txt, col := m.reachSum(r.c.Hosts)
-		reach := c.st(lipgloss.NewStyle().Foreground(col)).Render(txt)
-		if gap := w - lipgloss.Width(line) - lipgloss.Width(reach); gap >= 2 {
-			line += c.st(lipgloss.NewStyle()).Render(strings.Repeat(" ", gap)) + reach
-		}
-	} else {
-		h := r.h
-		ipW, stW, lastW := 16, 12, 14
-		if w-4-ipW-stW-lastW < 12 { // on garde de la place pour le nom avant tout
-			lastW = 0
-		}
-		nameW := max(8, w-4-ipW-stW-lastW)
-		hq := ""
-		if r.direct {
-			hq = q
-		}
-		ch, col, txt := statusMark(m.status(h))
-		line = c.st(lipgloss.NewStyle().Foreground(col)).Render("  "+ch+" ") +
-			pad(c, c.marked(fit(h.Alias, nameW-1), hq, stText), nameW) +
-			pad(c, c.marked(fit(h.Addr(), ipW-1), hq, stDim), ipW) +
-			pad(c, c.st(lipgloss.NewStyle().Foreground(col)).Render(fit(txt, stW-1)), stW)
-		if lastW > 0 {
-			line += c.st(stDim).Render(fit(m.lastSeen(h), lastW))
-		}
+		return p.line(spread(left, fg(p.status(col)).Render(txt), w), w)
+
+	case rowCtr:
+		k := r.k
+		left := fg(p.dim).Render("    ↳ ") + fg(p.status(colSky)).Render("▣ ") + p.marked(k.Label(), q, p.text, false)
+		right := fg(p.dim).Render(k.Tag+"  ") + fg(p.status(colGreen)).Render("↑ "+k.Uptime()) + fg(p.dim).Render("  conteneur")
+		return p.line(spread(left, right, w), w)
 	}
-	line = ansi.Truncate(line, w, "…")
-	return pad(c, line, w)
+
+	h := r.h
+	ipW, stW, lastW := m.addrWidth()+2, 12, 13
+	if w-4-ipW-stW-lastW < 11 {
+		lastW = 0
+	}
+	nameW := max(8, w-4-ipW-stW-lastW)
+	hq := ""
+	if r.direct {
+		hq = q
+	}
+	ch, col, txt := statusMark(m.status(h))
+	line := fg(p.status(col)).Render("  "+ch+" ") +
+		padTo(p.marked(fit(h.Alias, nameW-1), hq, p.text, false), nameW) +
+		padTo(p.marked(fit(h.Addr(), ipW-1), hq, p.dim, false), ipW) +
+		padTo(fg(p.status(col)).Render(fit(txt, stW-1)), stW)
+	if lastW > 0 {
+		line += fg(p.dim).Render(fit(m.lastSeen(h), lastW))
+	}
+	return p.line(line, w)
 }
 
-// pad complète s jusqu'à w colonnes (avec le fond de sélection le cas échéant).
-func pad(c cell, s string, w int) string {
-	if n := w - lipgloss.Width(s); n > 0 {
-		return s + c.st(lipgloss.NewStyle()).Render(strings.Repeat(" ", n))
+// addrWidth : largeur de la plus longue adresse (colonne IP de la liste).
+func (m *Model) addrWidth() int {
+	w := 7
+	for _, h := range m.inv.Hosts() {
+		w = max(w, lipgloss.Width(h.Addr()))
 	}
-	return s
+	return min(w, 24)
 }
 
 // fit tronque un texte brut à w colonnes.
 func fit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
 	if lipgloss.Width(s) <= w {
 		return s
 	}
@@ -292,173 +287,319 @@ func (m *Model) lastSeen(h *inventory.Host) string {
 
 // ---------- détail ----------
 
-func (m *Model) detailLines(w int) []string {
+func (m *Model) detailLines(w, h int) []string {
 	r, ok := m.cur()
 	if !ok {
 		return []string{stDim.Render("Aucune sélection.")}
 	}
 	if r.kind == rowCluster {
-		return m.clusterDetail(r.c, w)
+		return m.clusterDetail(r.c, w, h)
 	}
-	return m.hostDetail(r.h, w)
+	return m.hostDetail(r.h, w, h)
 }
 
-func field(label, value string, w int) string {
-	return ansi.Truncate(stDim.Render(fmt.Sprintf("%-9s", label))+value, w, "…")
+// stack place top en haut, bottom tout en bas, et donne le milieu à fill(hauteur).
+func stack(top []string, fill func(int) []string, bottom []string, h int) []string {
+	mid := fill(max(0, h-len(top)-len(bottom)-1))
+	out := append(append([]string{}, top...), mid...)
+	for len(out) < h-len(bottom) {
+		out = append(out, "")
+	}
+	return append(out, bottom...)
 }
 
-func (m *Model) hostDetail(h *inventory.Host, w int) []string {
+func (m *Model) hostDetail(h *inventory.Host, w, height int) []string {
 	parent := h.Cluster.Name
 	if h.Cluster.Solo {
 		parent = inventory.SoloName
 	}
-	key := h.IdentityFile
-	if key == "" {
-		key = stDim.Render("clés par défaut de ssh")
-	}
 	ch, col, txt := statusMark(m.status(h))
 	switch s := m.status(h); s.state {
 	case pingUnknown:
-		txt = "non testé · p pour pinger"
+		txt = "pas encore pingé · p"
 	case pingDown:
 		txt = "injoignable · " + s.reason
 	case pingUp:
 		txt = "joignable · " + txt
 	}
-	lines := []string{
-		stDim.Render(parent + " ›"),
-		stBright.Bold(true).Render(h.Alias) + "  " + lipgloss.NewStyle().Foreground(col).Render(ch+" "+txt),
-		stText.Render(h.User+"@"+h.Addr()+":"+h.PortOrDefault()) + stDim.Render(" · vu "+m.lastSeen(h)),
-		field("clé", key, w),
+	conn := h.User + "@" + h.Addr() + ":" + h.PortOrDefault()
+	if h.IdentityFile != "" {
+		conn += " · " + h.IdentityFile[strings.LastIndex(h.IdentityFile, "/")+1:]
 	}
+	conn += " · vu " + m.lastSeen(h)
 	if len(h.Tags) > 0 {
-		lines = append(lines, field("tags", stTag.Render("#"+strings.Join(h.Tags, " #")), w))
+		conn += " · #" + strings.Join(h.Tags, " #")
 	}
-	lines = append(lines, field("fichier", stDim.Render(m.tilde(h.File)+":"+strconv.Itoa(h.Line)), w))
-	return append(lines, m.ctrSection(h, w, m.listHeight()-len(lines))...)
+	top := []string{
+		stDim.Render(parent + " ›"),
+		stBright.Bold(true).Render(h.Alias) + "  " + fg(col).Render(ch+" "+txt),
+		stDim.Render(fit(conn, w)),
+		"",
+	}
+
+	var acts [][2]string
+	if m.pane == paneCtr {
+		acts = [][2]string{{"⏎", "shell (docker exec)"}, {"l", "logs"}, {"y", "copier"}, {"←", "retour"}}
+	} else {
+		acts = [][2]string{{"⏎", "connecter"}, {"→", "conteneurs"}, {"r", "docker ps"}, {"p", "ping"}, {"e", "éditer"}, {"d", "supprimer"}}
+	}
+	return stack(top, func(room int) []string { return m.ctrSection(h, w, room) }, chips(acts, w), height)
 }
 
-func (m *Model) clusterDetail(c *inventory.Cluster, w int) []string {
-	title := stDim.Render("cluster")
+func (m *Model) clusterDetail(c *inventory.Cluster, w, height int) []string {
+	title := "cluster"
 	if c.Solo {
-		title = stDim.Render("groupe automatique")
+		title = "groupe automatique"
 	}
-	sub := plural(len(c.Hosts), "nœud", "nœuds")
-	if c.Solo {
-		sub = plural(len(c.Hosts), "hôte", "hôtes")
+	reach, rcol := m.reachSum(c.Hosts)
+	tag := "sans tag"
+	if len(c.Tags) > 0 {
+		tag = "#" + strings.Join(c.Tags, " #")
 	}
-	if rng := ipRange(c.Hosts); rng != "" {
-		sub += " · " + rng
-	}
+	sub := tag + " · " + hostRange(c.Hosts)
 	if n, known := m.ctrCount(c.Hosts); known {
 		sub += " · " + plural(n, "conteneur", "conteneurs")
 	}
-	reach, rcol := m.reachSum(c.Hosts)
-	lines := []string{
-		title,
-		stSky.Bold(true).Render(c.Name) + "  " + lipgloss.NewStyle().Foreground(rcol).Render(reach),
-		stDim.Render(sub),
+	top := []string{
+		stDim.Render(title),
+		stSky.Bold(true).Render(c.Name) + "  " + fg(rcol).Render(reach),
+		stDim.Render(fit(sub, w)),
+		"",
 	}
-	if len(c.Tags) > 0 {
-		lines = append(lines, stTag.Render("#"+strings.Join(c.Tags, " #")))
+	nodes := func(room int) []string {
+		head := spread(stDim.Render("▾ ")+stText.Bold(true).Render("Nœuds ("+strconv.Itoa(len(c.Hosts))+")"), fg(rcol).Render(reach), w)
+		inner := max(1, room-3)
+		nameW := 0
+		for _, h := range c.Hosts {
+			nameW = max(nameW, lipgloss.Width(h.Alias))
+		}
+		var items []string
+		for _, h := range c.Hosts {
+			ch, col, _ := statusMark(m.status(h))
+			left := fg(col).Render(" "+ch+" ") + stText.Render(padTo(h.Alias, nameW+3)) + stDim.Render(h.Addr())
+			items = append(items, spread(left, stDim.Render(m.ctrSummary(h)), w-4))
+		}
+		if len(items) > inner {
+			items = items[:inner]
+		}
+		return append([]string{head}, box(items, w-4, min(inner, max(1, len(items))), colBorder, colBoxBg)...)
 	}
-	lines = append(lines, "")
-	nameW := 0
-	for _, h := range c.Hosts {
-		nameW = max(nameW, lipgloss.Width(h.Alias))
-	}
-	for _, h := range c.Hosts {
-		ch, col, txt := statusMark(m.status(h))
-		st := lipgloss.NewStyle().Foreground(col)
-		l := st.Render(ch+" ") + stText.Render(fmt.Sprintf("%-*s", nameW+2, h.Alias)) +
-			stDim.Render(fmt.Sprintf("%-16s", h.Addr())) + st.Render(fmt.Sprintf("%-13s", txt)) + stDim.Render(m.ctrSummary(h))
-		lines = append(lines, l)
-	}
-	hint := "⏎ replier/déplier · p pinger le cluster · r docker ps partout"
+	var acts [][2]string
 	if c.Solo {
-		hint = "⏎ replier/déplier · p pinger ces hôtes · r docker ps partout"
-	}
-	return append(lines, "", ansi.Truncate(stDim.Render(hint), w, "…"))
-}
-
-// ipRange résume des IPv4 consécutives d'un même /24 : « 10.200.0.193 → .196 ».
-func ipRange(hosts []*inventory.Host) string {
-	if len(hosts) < 2 {
-		return ""
-	}
-	var prefix string
-	lo, hi := 256, -1
-	for _, h := range hosts {
-		parts := strings.Split(h.Addr(), ".")
-		if len(parts) != 4 {
-			return ""
-		}
-		n, err := strconv.Atoi(parts[3])
-		if err != nil {
-			return ""
-		}
-		p := strings.Join(parts[:3], ".")
-		if prefix == "" {
-			prefix = p
-		} else if p != prefix {
-			return ""
-		}
-		lo, hi = min(lo, n), max(hi, n)
-	}
-	return fmt.Sprintf("%s.%d → .%d", prefix, lo, hi)
-}
-
-// ---------- aide ----------
-
-func (m *Model) helpBox() string {
-	sections := []struct {
-		title string
-		keys  [][2]string
-	}{
-		{"Navigation", [][2]string{{"↑↓  j/k", "monter / descendre"}, {"g / G", "début / fin"}, {"PgUp/PgDn", "page précédente / suivante"}, {"←  h", "remonter au cluster, puis replier"}, {"→  l", "déplier le cluster"}, {"⏎", "se connecter (hôte) · plier/déplier (cluster)"}}},
-		{"Recherche", [][2]string{{"/", "chercher : hôte, cluster, IP, #tag, @user, conteneur, image"}, {"↑↓", "choisir un résultat sans quitter la recherche"}, {"Esc", "effacer, puis sortir de la recherche"}, {"Ctrl+U / Ctrl+W", "effacer tout / le dernier mot"}}},
-		{"Ping", [][2]string{{"p", "pinger l’hôte, ou tout le cluster sélectionné"}, {"P", "pinger tous les hôtes"}, {"Tab / Maj+Tab", "filtre : tous, joignables, injoignables"}, {"Esc", "revenir au filtre « tous »"}}},
-		{"Conteneurs", [][2]string{{"→", "entrer dans les conteneurs de l’hôte"}, {"⏎", "shell dans le conteneur (bash, sinon sh)"}, {"l", "suivre les logs (Ctrl+C pour revenir)"}, {"r", "relancer docker ps (hôte ou cluster)"}, {"y", "copier la commande docker exec"}, {"←  Esc", "revenir à la liste"}}},
-		{"Divers", [][2]string{{"y", "copier la commande ssh"}, {"?", "afficher / masquer cette aide"}, {"q  Ctrl+C", "quitter"}}},
-		{"Gestion (écrit dans ~/.ssh/config, avec sauvegarde)", [][2]string{{"a", "ajouter un hôte (coller une commande ssh remplit les champs)"}, {"c", "créer un cluster à partir d’une plage d’IP"}, {"e", "éditer, renommer, déplacer"}, {"d", "supprimer (y/n ; k garde les hôtes d’un cluster)"}}},
-	}
-	if m.deps.Sessions != nil {
-		sections = append(sections, struct {
-			title string
-			keys  [][2]string
-		}{"Sessions (onglets)", [][2]string{
-			{"⏎ / exec / logs", "ouvrent un onglet, ou rouvrent celui qui existe"},
-			{"Ctrl+G", "liste ⇄ dernière session (Esc aussi depuis la liste)"},
-			{"Alt+1…9  Alt+0", "onglet n · la liste"},
-			{"Maj+PgUp", "remonter dans l’historique d’une session (q pour sortir)"},
-			{"Ctrl+D / exit", "fermer la session (retour à la liste)"},
-			{"fermer le terminal", "les sessions continuent : relance hop pour les retrouver"},
-		}})
+		acts = [][2]string{{"⏎", "plier"}, {"p", "pinger ces hôtes"}, {"r", "docker ps partout"}, {"a", "ajouter un hôte"}}
 	} else {
-		sections = append(sections, struct {
-			title string
-			keys  [][2]string
-		}{"Sessions", [][2]string{{"brew install tmux", "pour des onglets et Ctrl+G sans quitter les sessions"}}})
+		acts = [][2]string{{"⏎", "plier"}, {"p", "pinger le cluster"}, {"r", "docker ps partout"}, {"a", "ajouter un nœud"}, {"e", "renommer"}, {"d", "supprimer"}}
 	}
-	var b strings.Builder
-	var lines []string
-	for _, s := range sections {
-		lines = append(lines, "", stSky.Bold(true).Render(s.title))
-		for _, k := range s.keys {
-			lines = append(lines, stKey.Render(fmt.Sprintf("  %-18s", k[0]))+stDim.Render(k[1]))
+	return stack(top, nodes, chips(acts, w), height)
+}
+
+// hostRange résume les adresses d'un groupe : « 10.200.0.193 → 10.200.0.196 ».
+func hostRange(hosts []*inventory.Host) string {
+	switch len(hosts) {
+	case 0:
+		return "vide"
+	case 1:
+		return hosts[0].Addr()
+	}
+	return hosts[0].Addr() + " → " + hosts[len(hosts)-1].Addr()
+}
+
+// ctrSummary résume les conteneurs d'un nœud pour le détail du cluster.
+func (m *Model) ctrSummary(h *inventory.Host) string {
+	k := strings.ToLower(h.Alias)
+	switch s := m.snapshot(h); {
+	case m.fetching[k]:
+		return "docker ps…"
+	case m.fetchErr[k] != "":
+		return "docker ps ✗"
+	case s == nil:
+		return "—"
+	case s.Unavailable != "":
+		return "pas de docker"
+	default:
+		return strconv.Itoa(len(s.Containers)) + " ctr"
+	}
+}
+
+// ---------- conteneurs (panneau de droite) ----------
+
+// ctrSection rend l'en-tête « Conteneurs Docker (n) », la boîte des conteneurs et la
+// fiche du conteneur sélectionné, sur room lignes au plus.
+func (m *Model) ctrSection(host *inventory.Host, w, room int) []string {
+	k := strings.ToLower(host.Alias)
+	snap := m.snapshot(host)
+	focus := m.pane == paneCtr
+
+	n := "?"
+	if snap != nil && snap.Unavailable == "" {
+		n = strconv.Itoa(len(snap.Containers))
+	}
+	key := chip("→ entrer")
+	if focus {
+		key = lipgloss.NewStyle().Foreground(colOnSel).Background(colAccent).Render(" ← sortir ")
+	}
+	sub, subCol := "non listé · r", colDim
+	switch {
+	case m.fetching[k]:
+		sub, subCol = "◌ docker ps…", colYellow
+	case m.fetchErr[k] != "":
+		sub, subCol = "docker ps impossible", colRed
+	case snap != nil && snap.Unavailable != "":
+		sub = "indisponible"
+	case snap != nil:
+		sub = "docker ps · " + state.Ago(snap.At, m.deps.Now()) + " · r"
+	}
+	// Si la place manque : d'abord la forme courte de l'état, puis sans la pastille
+	// « → entrer » (l'action reste rappelée en bas du panneau).
+	title := stDim.Render("▾ ") + stText.Bold(true).Render("Conteneurs Docker ("+n+")")
+	fits := func(t, s string) bool { return lipgloss.Width(t)+2+lipgloss.Width(s) <= w }
+	if !fits(title+" "+key, sub) {
+		sub = strings.TrimPrefix(sub, "docker ps · ")
+	}
+	if fits(title+" "+key, sub) {
+		title += " " + key
+	}
+	head := spread(title, fg(subCol).Render(sub), w)
+
+	border := colBorder
+	if focus {
+		border = colAccent
+	}
+	sel, passive := -1, -1
+	if focus {
+		sel = m.ctrIdx
+	} else if r, ok := m.cur(); ok && r.kind == rowCtr {
+		for i, c := range m.containers(host) {
+			if c.ID == r.k.ID {
+				passive = i
+			}
 		}
 	}
-	// L'aide défile (↑↓) quand elle ne tient pas : en-tête 1, bordures et marges 4, titre 1.
-	room := max(3, m.h-5-4-1)
-	m.helpOff = min(max(m.helpOff, 0), max(0, len(lines)-room))
-	title := stAccent.Render("Raccourcis clavier")
-	if len(lines) > room {
-		title += stDim.Render("   ↑↓ défiler · " + strconv.Itoa(m.helpOff+room) + "/" + strconv.Itoa(len(lines)))
-		lines = lines[m.helpOff : m.helpOff+room]
+	var card []string
+	if all, hi := m.containers(host), max(sel, passive); hi >= 0 && hi < len(all) {
+		card = ctrCard(all[hi], w)
 	}
-	b.WriteString(title + "\n" + strings.Join(lines, "\n"))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).
-		Padding(1, 3).Render(b.String())
+	boxH := room - 1 - 2 - len(card)
+	if boxH < 3 && len(card) > 0 { // pas la place pour la fiche
+		card, boxH = nil, room-3
+	}
+	if boxH < 1 {
+		return []string{head}
+	}
+
+	var body []string
+	if snap == nil || len(snap.Containers) == 0 {
+		// La raison, sans le nom de l'hôte (déjà affiché), repliée sur plusieurs lignes.
+		why := strings.TrimPrefix(m.noCtrReason(host), host.Alias+" : ")
+		why = strings.ToUpper(why[:1]) + why[1:]
+		body = strings.Split(stDim.Width(w-4).Render(why), "\n")
+	} else {
+		body = ctrBody(snap.Groups(), w-4, sel, passive, boxH)
+	}
+	return append(append([]string{head}, box(body, w-4, boxH, border, colBoxBg)...), card...)
+}
+
+// ctrBody rend les groupes (service ECS) et leurs conteneurs, en faisant défiler pour
+// garder la sélection visible.
+func ctrBody(groups []docker.Group, w, sel, passive, h int) []string {
+	nameW := 0
+	for _, c := range docker.Flatten(groups) {
+		nameW = max(nameW, lipgloss.Width(ctrName(c)))
+	}
+	var body []string
+	target, idx := 0, 0
+	for _, g := range groups {
+		label := stSky.Bold(true).Render(g.Service)
+		if g.Standalone {
+			label = stSky.Bold(true).Render("hors ECS")
+		}
+		if g.Env != "" {
+			label += " " + stTag.Render("#"+g.Env)
+		}
+		var meta string
+		switch {
+		case g.System:
+			meta = "agent ECS"
+		case g.Rev == "":
+			meta = g.Tag
+		default:
+			meta = strings.TrimPrefix(g.Tag+" · rév. "+g.Rev, " · ")
+		}
+		body = append(body, spread(label, stDim.Render(meta), w))
+		for _, c := range g.Items {
+			if idx == sel || idx == passive {
+				target = len(body)
+			}
+			body = append(body, ctrLine(c, w, nameW, idx == sel, idx == passive))
+			idx++
+		}
+	}
+	start := 0
+	if target >= h {
+		start = target - h + 1
+	}
+	return body[start:min(len(body), start+h)]
+}
+
+func ctrName(k docker.Container) string {
+	if k.Standalone {
+		return k.Names
+	}
+	return k.Part
+}
+
+// ctrLine : pastille, nom, premier port (+n), ancienneté — comme le prototype.
+func ctrLine(k docker.Container, w, maxName int, active, passive bool) string {
+	p := palette(active || passive, passive && !active)
+	dot := colGreen
+	switch {
+	case !k.Running(), k.Health() == "unhealthy":
+		dot = colRed
+	case k.Health() == "starting":
+		dot = colYellow
+	}
+	ports := strings.Split(k.PortsShort(), ", ")
+	port := "—"
+	if ports[0] != "" {
+		port = ports[0]
+		if len(ports) > 1 {
+			port += " +" + strconv.Itoa(len(ports)-1)
+		}
+	}
+	upW, portW := 8, 16
+	nameW := min(maxName+2, max(8, w-4-upW-portW))
+	line := fg(p.status(dot)).Render("  ▣ ") +
+		padTo(fg(p.text).Render(fit(ctrName(k), nameW-1)), nameW) +
+		padTo(fg(p.dim).Render(fit(port, portW-1)), portW)
+	return p.line(spread(line, fg(p.dim).Render(k.Uptime()), w), w)
+}
+
+// ctrCard : la fiche du conteneur sélectionné (Image, ID, Ports, Cmd).
+func ctrCard(k docker.Container, w int) []string {
+	status := fg(colGreen).Render(k.Status)
+	if !k.Running() || k.Health() == "unhealthy" {
+		status = fg(colRed).Render(k.Status)
+	}
+	ports := strings.ReplaceAll(k.PortsShort(), ", ", " · ")
+	if ports == "" {
+		ports = "aucun port publié"
+	}
+	cmd := strings.Trim(k.Command, `"`)
+	if cmd == "" {
+		cmd = "—"
+	}
+	lbl := func(s string) string { return stDim.Render(fmt.Sprintf("%-7s", s)) }
+	image := k.Image
+	if lipgloss.Width(image) > w-4-7 { // registre trop long : nom court de l'image
+		image = image[strings.LastIndex(image, "/")+1:]
+	}
+	lines := []string{
+		lbl("Image") + stBright.Render(image),
+		lbl("ID") + stText.Render(k.ShortID()+" · ") + status,
+		lbl("Ports") + stText.Render(ports),
+		lbl("Cmd") + fg(colMint).Render(cmd),
+	}
+	return box(lines, w-4, len(lines), colBorder, nil)
 }
 
 // ---------- utilitaires ----------
@@ -475,21 +616,4 @@ func (m *Model) tilde(p string) string {
 		return "~" + p[len(m.deps.Home):]
 	}
 	return p
-}
-
-// ctrSummary résume les conteneurs d'un nœud pour le détail du cluster.
-func (m *Model) ctrSummary(h *inventory.Host) string {
-	k := strings.ToLower(h.Alias)
-	switch s := m.snapshot(h); {
-	case m.fetching[k]:
-		return "docker ps…"
-	case m.fetchErr[k] != "":
-		return "docker ps ✗"
-	case s == nil:
-		return "—"
-	case s.Unavailable != "":
-		return "pas de docker"
-	default:
-		return plural(len(s.Containers), "conteneur", "conteneurs")
-	}
 }

@@ -21,12 +21,13 @@ const (
 // Container est une ligne de `docker ps`. Les champs exportés en JSON sont ceux de
 // docker ; les autres sont déduits par derive().
 type Container struct {
-	ID     string `json:"ID"`
-	Image  string `json:"Image"`
-	Names  string `json:"Names"`
-	Status string `json:"Status"`
-	Ports  string `json:"Ports"`
-	Labels string `json:"Labels"`
+	ID      string `json:"ID"`
+	Image   string `json:"Image"`
+	Names   string `json:"Names"`
+	Status  string `json:"Status"`
+	Ports   string `json:"Ports"`
+	Labels  string `json:"Labels"`
+	Command string `json:"Command"` // tronquée par docker, entre guillemets
 
 	Service    string `json:"-"` // famille de tâche ECS sans l'environnement : « order-service-back »
 	Env        string `json:"-"` // « recette », « prod »…

@@ -17,7 +17,7 @@ type fakeSessions struct {
 	fail   error
 }
 
-func (s *fakeSessions) Open(key, name string, argv []string) error {
+func (s *fakeSessions) Open(key, kind, name string, argv []string) error {
 	if s.fail != nil {
 		return s.fail
 	}
@@ -25,7 +25,7 @@ func (s *fakeSessions) Open(key, name string, argv []string) error {
 		s.keys = map[string]bool{}
 	}
 	s.keys[key] = true
-	s.opened = append(s.opened, key+" | "+name+" | "+argv[0])
+	s.opened = append(s.opened, key+" | "+kind+" "+name+" | "+argv[0])
 	return nil
 }
 func (s *fakeSessions) Count() int     { return len(s.keys) }
@@ -42,7 +42,7 @@ func withSessions(t *testing.T) (*fixture, *fakeSessions) {
 func TestSessionTabs(t *testing.T) {
 	f, s := withSessions(t)
 	f.run(f.press("enter")) // ssh-nova-prod1
-	if len(s.opened) != 1 || s.opened[0] != "host:ssh-nova-prod1 | ● ssh-nova-prod1 | true" {
+	if len(s.opened) != 1 || s.opened[0] != "host:ssh-nova-prod1 | host ssh-nova-prod1 | true" {
 		t.Fatalf("onglets = %q", s.opened)
 	}
 	if seen, ok := f.m.st.Seen("ssh-nova-prod1"); !ok || !seen.Equal(now) {
@@ -60,8 +60,8 @@ func TestSessionTabs(t *testing.T) {
 	g.run(g.press("enter"))
 	g.run(g.press("l"))
 	want := []string{
-		"exec:ssh-nova-rec1:7f7ec9ec8d1f | ▣ nova-rec1 › iam-v2/node-backend | true",
-		"logs:ssh-nova-rec1:7f7ec9ec8d1f | ≡ nova-rec1 › iam-v2/node-backend | true",
+		"exec:ssh-nova-rec1:7f7ec9ec8d1f | exec nova-rec1 › iam-v2/node-backend | true",
+		"logs:ssh-nova-rec1:7f7ec9ec8d1f | logs nova-rec1 › iam-v2/node-backend | true",
 	}
 	if strings.Join(gs.opened, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("onglets =\n%s", strings.Join(gs.opened, "\n"))
@@ -130,10 +130,11 @@ func TestQuitConfirm(t *testing.T) {
 
 func TestHelpFitsAndScrolls(t *testing.T) {
 	f, _ := withSessions(t)
-	f.m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
+	// Terminal bas : l'aide ne tient pas, elle défile.
+	f.m.Update(tea.WindowSizeMsg{Width: 110, Height: 16})
 	f.press("?")
 	lines := strings.Split(f.screen(), "\n")
-	if len(lines) != 30 {
+	if len(lines) != 16 {
 		t.Fatalf("l'aide doit tenir dans le terminal : %d lignes\n%s", len(lines), f.screen())
 	}
 	for _, l := range lines {
@@ -141,13 +142,13 @@ func TestHelpFitsAndScrolls(t *testing.T) {
 			t.Fatalf("ligne trop large : %q", l)
 		}
 	}
-	if strings.Contains(f.screen(), "fermer le terminal") {
+	if strings.Contains(f.screen(), "fenêtre fermée") {
 		t.Fatal("la fin de l'aide n'est visible qu'en défilant")
 	}
 	for i := 0; i < 60; i++ {
 		f.press("j")
 	}
-	if !strings.Contains(f.screen(), "fermer le terminal") {
+	if !strings.Contains(f.screen(), "fenêtre fermée") {
 		t.Fatalf("en bas de l'aide :\n%s", f.screen())
 	}
 	f.press("esc")

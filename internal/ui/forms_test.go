@@ -67,7 +67,7 @@ func TestAddHostForm(t *testing.T) {
 		t.Error("le curseur commence sur le nom quand il est proposé")
 	}
 	s := e.screen()
-	for _, want := range []string{"Ajouter un hôte", "ssh-nova-prod3", "‹ nova-prod ›", "Tab champ suivant"} {
+	for _, want := range []string{"Ajouter un hôte", "ssh-nova-prod3", "‹ nova-prod ›", "Nom", "↑↓ ou Tab champ", "Enregistrer"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("formulaire sans %q", want)
 		}
@@ -112,7 +112,7 @@ func TestFormErrors(t *testing.T) {
 	e := newManaged(t)
 	before := e.file(t)
 	e.press("a", "ctrl+u", "enter")
-	if e.m.form == nil || !strings.Contains(e.screen(), "✗ Le nom est obligatoire") {
+	if e.m.form == nil || !strings.Contains(e.screen(), "✕ Le nom est obligatoire") {
 		t.Fatal("l'erreur s'affiche dans le formulaire, qui reste ouvert")
 	}
 	e.typeText("ssh-nova-rec1") // déjà pris
@@ -134,7 +134,7 @@ func TestNewClusterForm(t *testing.T) {
 	e.typeText("staging")
 	e.press("tab")
 	e.typeText("10.200.2.10-12")
-	if !strings.Contains(e.screen(), "→ 3 hôtes : ssh-clstaging1 … ssh-clstaging3") {
+	if !strings.Contains(e.screen(), "→ crée 3 hôtes : ssh-clstaging1 … ssh-clstaging3") {
 		t.Errorf("aperçu de la plage absent :\n%s", e.screen())
 	}
 	e.press("enter")
@@ -144,7 +144,7 @@ func TestNewClusterForm(t *testing.T) {
 	if strings.Count(e.file(t), "# hop: tags=staging\nHost ssh-clstaging") != 3 {
 		t.Fatalf("fichier =\n%s", e.file(t))
 	}
-	if e.selected() != "c:clstaging" || !strings.Contains(e.screen(), "▾ clstaging · 3  #staging") {
+	if e.selected() != "c:clstaging" || !strings.Contains(e.screen(), "▾ clstaging · 3 hôtes  #staging") {
 		t.Errorf("sélection %s\n%s", e.selected(), e.screen())
 	}
 }
@@ -211,7 +211,7 @@ func TestEditClusterForm(t *testing.T) {
 func TestDeleteForms(t *testing.T) {
 	e := newManaged(t)
 	e.press("d")
-	if !strings.Contains(e.screen(), "Supprimer ssh-nova-prod1") {
+	if s := e.screen(); !strings.Contains(s, "Supprimer l’hôte ssh-nova-prod1 ?") || !strings.Contains(s, "y Supprimer") {
 		t.Fatal("d demande confirmation")
 	}
 	e.press("n")
@@ -228,14 +228,14 @@ func TestDeleteForms(t *testing.T) {
 	e.press("esc", "esc")
 	e.selectKey("c:nova-rec")
 	e.press("d")
-	if !strings.Contains(e.screen(), "garder les hôtes") {
+	if !strings.Contains(e.screen(), "k Garder les hôtes") {
 		t.Fatal("la confirmation d'un cluster propose k")
 	}
 	e.press("k")
 	if strings.Count(e.file(t), "# hop: cluster=-") != 2 {
 		t.Fatalf("fichier =\n%s", e.file(t))
 	}
-	if !strings.Contains(e.screen(), "sans cluster · 5") {
+	if !strings.Contains(e.screen(), "sans cluster · 5 hôtes") {
 		t.Errorf("les hôtes de nova-rec vont dans « sans cluster » :\n%s", e.screen())
 	}
 }

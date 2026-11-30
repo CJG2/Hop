@@ -71,9 +71,17 @@ func (t *Tmux) windows() ([]window, error) {
 	return ws, nil
 }
 
+// Icônes d'onglet par type de session, et leur couleur (comme le prototype).
+var icons = map[string][2]string{
+	"host": {"●", "#4ade80"},
+	"exec": {"▣", "#7dd3fc"},
+	"logs": {"≡", "#7dd3fc"},
+}
+
 // Open affiche la session identifiée par key : la fenêtre existante si elle est encore
-// ouverte, sinon une nouvelle fenêtre nommée name qui exécute argv.
-func (t *Tmux) Open(key, name string, argv []string) error {
+// ouverte, sinon une nouvelle fenêtre nommée name qui exécute argv. kind (host, exec,
+// logs) choisit l'icône de l'onglet.
+func (t *Tmux) Open(key, kind, name string, argv []string) error {
 	ws, err := t.windows()
 	if err != nil {
 		return err
@@ -89,8 +97,13 @@ func (t *Tmux) Open(key, name string, argv []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = t.run("set-option", "-w", "-t", id, keyOption, key)
-	return err
+	icon := icons[kind]
+	for _, kv := range [][2]string{{keyOption, key}, {"@hop_icon", icon[0]}, {"@hop_icolor", icon[1]}} {
+		if _, err := t.run("set-option", "-w", "-t", id, kv[0], kv[1]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Count renvoie le nombre de sessions ouvertes (sans la liste).
@@ -141,11 +154,21 @@ func (t *Tmux) LaunchArgs(confPath, exe string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if !contains(strings.Split(names, "\n"), Name) {
+	list := strings.Split(names, "\n")
+	if !contains(list, Name) {
 		args := append(append([]string{"new-window", "-d", "-b", "-t", Name + ":^", "-n", Name}, env...), "--", exe)
 		if _, err := t.run(args...); err != nil {
 			return nil, err
 		}
+		list = append(list, Name)
+	}
+	// La barre d'onglets n'apparaît que s'il y a des sessions.
+	status := "off"
+	if len(list) > 1 {
+		status = "on"
+	}
+	if _, err := t.run("set-option", "-t", Name, "status", status); err != nil {
+		return nil, err
 	}
 	return append(base, "attach-session", "-t", Name+":"+Name), nil
 }
@@ -175,8 +198,36 @@ func contains(list []string, s string) bool {
 
 // ---------- configuration ----------
 
-// Config renvoie la configuration du serveur tmux de Hop.
-func Config() string {
+// TrueColor indique si le terminal d'où l'on lance Hop affiche les couleurs 24 bits ;
+// sinon tmux convertira les couleurs en 256 couleurs.
+func TrueColor(env []string) bool {
+	get := func(k string) string {
+		for _, e := range env {
+			if v, ok := strings.CutPrefix(e, k+"="); ok {
+				return v
+			}
+		}
+		return ""
+	}
+	if ct := strings.ToLower(get("COLORTERM")); ct == "truecolor" || ct == "24bit" {
+		return true
+	}
+	switch get("TERM_PROGRAM") {
+	case "iTerm.app", "ghostty", "WezTerm", "vscode", "WarpTerminal", "Hyper", "rio", "Tabby":
+		return true
+	}
+	term := get("TERM")
+	for _, t := range []string{"kitty", "ghostty", "alacritty", "wezterm", "direct", "foot"} {
+		if strings.Contains(term, t) {
+			return true
+		}
+	}
+	return false
+}
+
+// Config renvoie la configuration du serveur tmux de Hop. rgb : le terminal affiche les
+// couleurs 24 bits (voir TrueColor).
+func Config(rgb bool) string {
 	var b strings.Builder
 	b.WriteString(`# Configuration du tmux de Hop — générée à chaque lancement, ne pas modifier.
 # Pas de touche préfixe : Ctrl+B et les autres raccourcis restent pour le tmux distant.
@@ -187,7 +238,6 @@ set -g mouse off
 set -g escape-time 10
 set -g history-limit 50000
 set -g default-terminal "screen-256color"
-set -as terminal-features ",*:RGB"
 set -g set-titles on
 set -g set-titles-string "hop · #W"
 set -g renumber-windows on
@@ -196,6 +246,9 @@ set -g remain-on-exit off
 set -g detach-on-destroy on
 set -g allow-rename off
 set -g automatic-rename off
+# Fond et texte du prototype, pour la liste comme pour les sessions.
+set -g window-style "bg=#121316,fg=#d6d8dc"
+set -g window-active-style "bg=#121316,fg=#d6d8dc"
 
 # Ctrl+G : de la liste vers la dernière session, de toute session vers la liste.
 bind-key -n C-g if-shell -F "#{==:#{window_name},hop}" "last-window" "select-window -t :=hop"
@@ -213,28 +266,33 @@ bind-key -T copy-mode NPage send-keys -X page-down
 bind-key -T copy-mode Up send-keys -X scroll-up
 bind-key -T copy-mode Down send-keys -X scroll-down
 
-# Barre d'onglets en haut, aux couleurs du prototype (accent cyan #2bb3d9).
-set -g status on
+# Barre d'onglets en haut, comme le prototype : « ◆ hop » puis « 1 ● ssh-nova-rec1 ».
+# Masquée tant qu'il n'y a pas de session (les crochets la montrent ou la cachent).
+set -g status off
+set-hook -g window-linked 'if-shell -F "#{>:#{session_windows},1}" "set-option status on" "set-option status off"'
+set-hook -g window-unlinked 'if-shell -F "#{>:#{session_windows},1}" "set-option status on" "set-option status off"'
 set -g status-position top
 set -g status-interval 0
 set -g status-style "bg=#0c0d10,fg=#8b919c"
-set -g status-left-length 20
-set -g status-left "#[fg=#2bb3d9,bold] ◆ hop #[default]"
+set -g status-left ""
 set -g status-right-length 60
-set -g status-right "#[fg=#8b919c]Ctrl+G liste ⇄ session · Alt+1…9 onglets "
-set -g window-status-separator ""
-set -g window-status-format " #I #W "
-set -g window-status-current-format "#[fg=#071318,bg=#2bb3d9,bold] #I #W #[default]"
-set -g message-style "bg=#0c0d10,fg=#7dd3fc"
+set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},Esc ou Ctrl+G revenir à la session,Ctrl+G liste des hôtes} "
+set -g window-status-separator "#[fg=#2c2f36]│"
+set -g window-status-format "#[fg=#8b919c]#{?#{==:#W,hop}, ◆ hop , #I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#8b919c] #W }"
+set -g window-status-current-format "#[bg=#121316]#[fg=#f3f4f6]#[bold]#{?#{==:#W,hop}, #[fg=#2bb3d9]◆#[fg=#f3f4f6] hop , #[fg=#8b919c]#I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#f3f4f6] #W }#[default]"
+set -g message-style "bg=#1f2937,fg=#f3f4f6"
 set -g pane-border-style "fg=#2c2f36"
 set -g pane-active-border-style "fg=#2bb3d9"
 `)
+	if rgb {
+		b.WriteString("set -as terminal-features \",*:RGB\"\n")
+	}
 	return b.String()
 }
 
 // WriteConfig écrit la configuration dans path.
-func WriteConfig(path string) error {
-	if err := os.WriteFile(path+".tmp", []byte(Config()), 0o600); err != nil {
+func WriteConfig(path string, rgb bool) error {
+	if err := os.WriteFile(path+".tmp", []byte(Config(rgb)), 0o600); err != nil {
 		return err
 	}
 	return os.Rename(path+".tmp", path)
@@ -260,10 +318,4 @@ fi
 	}
 	script += `exit "$rc"`
 	return append([]string{"sh", "-c", script, "hop"}, sshArgs...)
-}
-
-// Label construit le nom d'onglet : « ● ssh-nova-rec1 », « ▣ nova-rec1 › iam-v2/web », « ≡ … ».
-func Label(kind, name string) string {
-	icon := map[string]string{"host": "●", "exec": "▣", "logs": "≡"}[kind]
-	return strings.TrimSpace(icon + " " + name)
 }

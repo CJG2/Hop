@@ -18,7 +18,7 @@ func realTmux(t *testing.T) (*Tmux, string) {
 	}
 	tm := &Tmux{Bin: "tmux", Socket: fmt.Sprintf("hoptest-%d-%d", os.Getpid(), time.Now().UnixNano()%100000)}
 	conf := filepath.Join(t.TempDir(), "tmux.conf")
-	if err := WriteConfig(conf); err != nil {
+	if err := WriteConfig(conf, true); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = tm.cmd("kill-server").Run() })
@@ -63,32 +63,32 @@ func TestOpenSelectCountLastKill(t *testing.T) {
 	tm, conf := realTmux(t)
 	tm.mustRun(t, "-f", conf, "new-session", "-d", "-s", Name, "-n", Name, "--", "sleep", "300")
 
-	if err := tm.Open("host:ssh-nova-rec1", Label("host", "ssh-nova-rec1"), []string{"sleep", "300"}); err != nil {
+	if err := tm.Open("host:ssh-nova-rec1", "host", "ssh-nova-rec1", []string{"sleep", "300"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := tm.current(t); got != "1 ● ssh-nova-rec1" {
+	if got := tm.current(t); got != "1 ssh-nova-rec1" {
 		t.Fatalf("fenêtre courante = %q", got)
 	}
-	if err := tm.Open("exec:ssh-nova-rec1:abc", Label("exec", "nova-rec1 › iam-v2/web"), []string{"sleep", "300"}); err != nil {
+	if err := tm.Open("exec:ssh-nova-rec1:abc", "exec", "nova-rec1 › iam-v2/web", []string{"sleep", "300"}); err != nil {
 		t.Fatal(err)
 	}
-	if tm.Count() != 2 || tm.current(t) != "2 ▣ nova-rec1 › iam-v2/web" {
+	if tm.Count() != 2 || tm.current(t) != "2 nova-rec1 › iam-v2/web" {
 		t.Fatalf("count=%d courant=%q", tm.Count(), tm.current(t))
 	}
 	// Même clé : on revient sur la fenêtre existante, sans en créer.
-	if err := tm.Open("host:ssh-nova-rec1", "ignoré", []string{"sleep", "300"}); err != nil {
+	if err := tm.Open("host:ssh-nova-rec1", "host", "ignoré", []string{"sleep", "300"}); err != nil {
 		t.Fatal(err)
 	}
-	if tm.Count() != 2 || tm.current(t) != "1 ● ssh-nova-rec1" {
+	if tm.Count() != 2 || tm.current(t) != "1 ssh-nova-rec1" {
 		t.Fatalf("réutilisation : count=%d courant=%q", tm.Count(), tm.current(t))
 	}
-	if err := tm.Last(); err != nil || tm.current(t) != "2 ▣ nova-rec1 › iam-v2/web" {
+	if err := tm.Last(); err != nil || tm.current(t) != "2 nova-rec1 › iam-v2/web" {
 		t.Fatalf("Last : %v, courant=%q", err, tm.current(t))
 	}
 
 	// Une session qui se termine ferme son onglet ; les suivants sont renumérotés.
 	tm.mustRun(t, "kill-window", "-t", Name+":1")
-	if tm.Count() != 1 || !strings.HasPrefix(tm.mustRun(t, "list-windows", "-t", Name+":", "-F", "#{window_index} #{window_name}"), "0 hop\n1 ▣") {
+	if tm.Count() != 1 || !strings.HasPrefix(tm.mustRun(t, "list-windows", "-t", Name+":", "-F", "#{window_index} #{window_name}"), "0 hop\n1 nova-rec1") {
 		t.Fatalf("renumérotation : %s", tm.mustRun(t, "list-windows", "-t", Name+":", "-F", "#{window_index} #{window_name}"))
 	}
 
@@ -107,7 +107,7 @@ func TestWrapReturnsToList(t *testing.T) {
 	// ssh par « true » et le socket par celui du test.
 	argv := Wrap(nil, true)
 	argv[2] = strings.ReplaceAll(strings.Replace(argv[2], `ssh "$@"`, "true", 1), "-L "+Socket, "-L "+tm.Socket)
-	if err := tm.Open("host:x", "● x", argv); err != nil {
+	if err := tm.Open("host:x", "host", "x", argv); err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.Now().Add(3 * time.Second)
@@ -129,12 +129,18 @@ func TestLaunchArgs(t *testing.T) {
 		t.Fatalf("premier lancement : %s", got)
 	}
 
-	// Serveur existant (le terminal a été fermé) : on rejoint la session.
-	tm.mustRun(t, "-f", conf, "new-session", "-d", "-s", Name, "-n", Name, "--", "sleep", "300")
-	if err := tm.Open("host:a", "● a", []string{"sleep", "300"}); err != nil {
+	// Faux binaire hop qui reste en vie, comme la vraie liste.
+	fakeHop := filepath.Join(t.TempDir(), "hop")
+	if err := os.WriteFile(fakeHop, []byte("#!/bin/sh\nsleep 300\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	args, err = tm.LaunchArgs(conf, "/bin/sleep")
+
+	// Serveur existant (le terminal a été fermé) : on rejoint la session.
+	tm.mustRun(t, "-f", conf, "new-session", "-d", "-s", Name, "-n", Name, "--", "sleep", "300")
+	if err := tm.Open("host:a", "host", "a", []string{"sleep", "300"}); err != nil {
+		t.Fatal(err)
+	}
+	args, err = tm.LaunchArgs(conf, fakeHop)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,10 +150,10 @@ func TestLaunchArgs(t *testing.T) {
 
 	// La fenêtre de la liste a disparu : elle est recréée en première position.
 	tm.mustRun(t, "kill-window", "-t", Name+":=hop")
-	if _, err := tm.LaunchArgs(conf, "/bin/sleep"); err != nil {
+	if _, err := tm.LaunchArgs(conf, fakeHop); err != nil {
 		t.Fatal(err)
 	}
-	if got := tm.mustRun(t, "list-windows", "-t", Name+":", "-F", "#{window_index} #{window_name}"); !strings.HasPrefix(got, "0 hop\n1 ● a") {
+	if got := tm.mustRun(t, "list-windows", "-t", Name+":", "-F", "#{window_index} #{window_name}"); !strings.HasPrefix(got, "0 hop\n1 a") {
 		t.Fatalf("fenêtres = %q", got)
 	}
 }
@@ -156,5 +162,50 @@ func TestWithoutTMUX(t *testing.T) {
 	got := withoutTMUX([]string{"A=1", "TMUX=/tmp/x,1,0", "TMUX_PANE=%1", "B=2"})
 	if strings.Join(got, " ") != "A=1 B=2" {
 		t.Fatalf("env = %v", got)
+	}
+}
+
+func TestStatusBarOnlyWithSessions(t *testing.T) {
+	tm, conf := realTmux(t)
+	tm.mustRun(t, "-f", conf, "new-session", "-d", "-s", Name, "-n", Name, "--", "sleep", "300")
+	status := func() string { return tm.mustRun(t, "display-message", "-p", "-t", Name+":", "#{status}") }
+	if s := status(); s != "off" {
+		t.Fatalf("sans session, pas de barre d'onglets : %q", s)
+	}
+	if err := tm.Open("host:a", "host", "ssh-nova-rec1", []string{"sleep", "300"}); err != nil {
+		t.Fatal(err)
+	}
+	if s := status(); s != "on" {
+		t.Fatalf("avec une session, la barre apparaît : %q", s)
+	}
+	if icon := tm.mustRun(t, "display-message", "-p", "-t", Name+":1", "#{@hop_icon} #{@hop_icolor}"); icon != "● #4ade80" {
+		t.Errorf("icône de l'onglet = %q", icon)
+	}
+	tabs := tm.mustRun(t, "display-message", "-p", "-t", Name+":1", "#{E:window-status-current-format}")
+	if !strings.Contains(tabs, "1 #[fg=#4ade80]●") || !strings.Contains(tabs, "ssh-nova-rec1") {
+		t.Errorf("format d'onglet = %q", tabs)
+	}
+	tm.mustRun(t, "kill-window", "-t", Name+":1")
+	if s := status(); s != "off" {
+		t.Fatalf("la barre disparaît avec la dernière session : %q", s)
+	}
+}
+
+func TestTrueColor(t *testing.T) {
+	for _, tc := range []struct {
+		env  []string
+		want bool
+	}{
+		{[]string{"COLORTERM=truecolor"}, true},
+		{[]string{"TERM_PROGRAM=ghostty"}, true},
+		{[]string{"TERM=xterm-kitty"}, true},
+		{[]string{"TERM_PROGRAM=Apple_Terminal", "TERM=xterm-256color"}, false},
+	} {
+		if got := TrueColor(tc.env); got != tc.want {
+			t.Errorf("TrueColor(%v) = %v", tc.env, got)
+		}
+	}
+	if !strings.Contains(Config(true), ",*:RGB") || strings.Contains(Config(false), "RGB") {
+		t.Error("RGB seulement si le terminal l'affiche")
 	}
 }

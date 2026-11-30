@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/CJG2/Hop/internal/inventory"
 	"github.com/CJG2/Hop/internal/manage"
@@ -407,104 +406,4 @@ func errMessage(err error) string {
 		return ""
 	}
 	return strings.ToUpper(string(r[0])) + string(r[1:])
-}
-
-// ---------- rendu ----------
-
-func (m *Model) formBox() string {
-	f := m.form
-	w := min(76, m.w-6)
-	inner := w - 6
-	var b strings.Builder
-	b.WriteString(stAccent.Render(f.title) + "\n\n")
-
-	if f.kind == formQuit {
-		b.WriteString(stText.Render(plural(f.delCount, "session SSH est ouverte", "sessions SSH sont ouvertes")+".") + "\n")
-		b.WriteString(stDim.Render("Quitter hop les ferme toutes (sans toucher aux serveurs ni aux conteneurs).") + "\n")
-		b.WriteString(stDim.Render("Pour les garder, ferme simplement la fenêtre du terminal : hop les retrouvera.") + "\n\n")
-		b.WriteString(stKey.Render("y") + stDim.Render(" quitter et fermer les sessions   ") + stKey.Render("n") + stDim.Render(" annuler"))
-		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colYellow).Padding(1, 2).Width(w).Render(b.String())
-	}
-	if f.kind == formDelete {
-		if f.delHost {
-			b.WriteString(stText.Render("Le bloc Host « "+f.target+" » sera retiré de ") + stBright.Render(m.tilde(m.deps.Manager.MainFile())) + stText.Render(".") + "\n")
-			b.WriteString(stDim.Render("Une sauvegarde est faite avant l’écriture.") + "\n\n")
-			b.WriteString(stKey.Render("y") + stDim.Render(" supprimer   ") + stKey.Render("n") + stDim.Render(" annuler"))
-		} else {
-			b.WriteString(stText.Render("Le cluster « "+f.target+" » compte "+plural(f.delCount, "hôte", "hôtes")+".") + "\n")
-			b.WriteString(stDim.Render("Une sauvegarde est faite avant l’écriture.") + "\n\n")
-			b.WriteString(stKey.Render("y") + stDim.Render(" supprimer le cluster et ses hôtes") + "\n")
-			b.WriteString(stKey.Render("k") + stDim.Render(" supprimer le cluster, garder les hôtes (« sans cluster »)") + "\n")
-			b.WriteString(stKey.Render("n") + stDim.Render(" annuler"))
-		}
-		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colRed).Padding(1, 2).Width(w).Render(b.String())
-	}
-
-	labelW := 13
-	for i, fl := range f.fields {
-		focused := i == f.focus
-		label := stDim.Render(padRight(fl.label, labelW))
-		if focused {
-			label = stAccent.Render(padRight(fl.label, labelW))
-		}
-		var val string
-		if len(fl.choices) > 0 {
-			arrows := stDim
-			if focused {
-				arrows = stAccent
-			}
-			val = arrows.Render("‹ ") + stBright.Render(fl.value) + arrows.Render(" ›")
-		} else {
-			val = stBright.Render(fit(fl.value, inner-labelW-2))
-			if focused {
-				val += lipgloss.NewStyle().Background(colKeyChip).Render(" ")
-			}
-		}
-		b.WriteString(label + val + "\n")
-		if focused && fl.hint != "" {
-			b.WriteString(strings.Repeat(" ", labelW) + stDim.Render(fit(fl.hint, inner-labelW)) + "\n")
-		}
-		if f.kind == formAddCluster && fl.key == "range" {
-			b.WriteString(strings.Repeat(" ", labelW) + m.rangePreview(inner-labelW) + "\n")
-		}
-	}
-	b.WriteString("\n")
-	switch {
-	case f.err != "":
-		b.WriteString(stErr.Render(fit("✗ "+f.err, inner)) + "\n")
-	case f.info != "":
-		b.WriteString(lipgloss.NewStyle().Foreground(colGreen).Render(f.info) + "\n")
-	default:
-		b.WriteString(stDim.Render(fit("écrit dans "+m.tilde(m.deps.Manager.MainFile())+", avec sauvegarde", inner)) + "\n")
-	}
-	b.WriteString(stKey.Render("Tab") + stDim.Render(" champ suivant   ") + stKey.Render("⏎") + stDim.Render(" enregistrer   ") + stKey.Render("Esc") + stDim.Render(" annuler"))
-	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).Padding(1, 2).Width(w).Render(b.String())
-}
-
-// rangePreview montre les hôtes que la plage d'IP va créer.
-func (m *Model) rangePreview(w int) string {
-	f := m.form
-	ips, err := manage.ParseRange(f.get("range"))
-	switch {
-	case err != nil:
-		return stErr.Render(fit(err.Error(), w))
-	case len(ips) == 0:
-		return ""
-	}
-	name := f.get("name")
-	if name == "" {
-		name = "<nom>"
-	}
-	txt := "→ " + plural(len(ips), "hôte", "hôtes") + " : ssh-" + name + "1"
-	if len(ips) > 1 {
-		txt += " … ssh-" + name + strconv.Itoa(len(ips))
-	}
-	return lipgloss.NewStyle().Foreground(colGreen).Render(fit(txt, w))
-}
-
-func padRight(s string, w int) string {
-	if n := w - lipgloss.Width(s); n > 0 {
-		return s + strings.Repeat(" ", n)
-	}
-	return s
 }

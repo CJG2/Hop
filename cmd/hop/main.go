@@ -19,6 +19,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/colorprofile"
 
 	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/inventory"
@@ -109,10 +110,17 @@ func run(path string) error {
 		Manager:     mgr,
 		DefaultUser: localUser(),
 		Sessions:    sessions,
+		InTmux:      inTmux,
 		Home:        home,
 		OnError:     func(err error) { saveErr = err },
 	})
-	if _, err := tea.NewProgram(m).Run(); err != nil {
+	var opts []tea.ProgramOption
+	if inTmux {
+		// Le tmux de Hop transmet les couleurs 24 bits (ou les convertit lui-même si le
+		// terminal ne les affiche pas) : sans cela, elles seraient réduites à 256 couleurs.
+		opts = append(opts, tea.WithColorProfile(colorprofile.TrueColor))
+	}
+	if _, err := tea.NewProgram(m, opts...).Run(); err != nil {
 		return err
 	}
 	for _, w := range mgr.Config().Warnings {
@@ -147,7 +155,7 @@ func launch(t *session.Tmux) error {
 		return err
 	}
 	conf := filepath.Join(dir, "tmux.conf")
-	if err := session.WriteConfig(conf); err != nil {
+	if err := session.WriteConfig(conf, session.TrueColor(os.Environ())); err != nil {
 		return err
 	}
 	exe, err := os.Executable()

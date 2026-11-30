@@ -48,7 +48,7 @@ func (r *Runner) control() []string {
 // calcule aussi la taille disque de chaque conteneur, ce qui prend ~35 s sur un nœud ECS
 // (mesuré sur ssh-nova-rec1) contre 0,04 s ici.
 const psFormat = `{"ID":{{json .ID}},"Image":{{json .Image}},"Names":{{json .Names}},` +
-	`"Status":{{json .Status}},"Ports":{{json .Ports}},"Labels":{{json .Labels}}}`
+	`"Status":{{json .Status}},"Ports":{{json .Ports}},"Labels":{{json .Labels}},"Command":{{json .Command}}}`
 
 // script détecte comment parler à docker, puis liste les conteneurs. La première ligne
 // de sortie dit ce qui a été trouvé ; les suivantes sont le JSON de docker ps.

@@ -314,9 +314,10 @@ func TestRender(t *testing.T) {
 	s := f.screen()
 	for _, want := range []string{
 		"◆ hop", "7 hôtes · 2 clusters",
-		"▾ nova-prod · 2", "ssh-nova-prod1", "10.200.0.193", "il y a 3 h", "jamais",
-		"▾ nova-rec · 2  #recette", "sans cluster · 3",
-		"ec2-user@10.200.0.193:22", "~/.ssh/config:9", "Conteneurs", "r pour lancer docker ps",
+		"▾ nova-prod · 2 hôtes", "ssh-nova-prod1", "10.200.0.193", "p pour pinger",
+		"▾ nova-rec · 2 hôtes  #recette", "sans cluster · 3 hôtes", "Tous 7", "Joignables 0",
+		"ec2-user@10.200.0.193:22 · vu il y a 3 h", "pas encore pingé · p",
+		"Conteneurs Docker (?)", "non listé · r", "connecter", "chercher : hôte, cluster",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("écran sans %q", want)
@@ -351,7 +352,7 @@ func TestRender(t *testing.T) {
 	f.m.Update(tea.WindowSizeMsg{Width: 110, Height: 30})
 
 	f.press("g")
-	if s := f.screen(); !strings.Contains(s, "10.200.0.193 → .194") || !strings.Contains(s, "2 nœuds") {
+	if s := f.screen(); !strings.Contains(s, "10.200.0.193 → 10.200.0.194") || !strings.Contains(s, "Nœuds (2)") {
 		t.Errorf("détail du cluster incomplet :\n%s", s)
 	}
 	if testing.Verbose() {

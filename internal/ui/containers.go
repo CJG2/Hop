@@ -2,19 +2,15 @@ package ui
 
 import (
 	"errors"
-	"fmt"
 	"os/exec"
-	"strconv"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 
 	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/inventory"
 	"github.com/CJG2/Hop/internal/remote"
-	"github.com/CJG2/Hop/internal/state"
 )
 
 // Un hôte sans docker (ou sans shell) n'est réinterrogé automatiquement qu'après ce délai.
@@ -246,7 +242,7 @@ func (m *Model) exec(h *inventory.Host, k docker.Container, logs bool) tea.Cmd {
 			kind = "logs"
 		}
 		key := kind + ":" + strings.ToLower(h.Alias) + ":" + k.ID
-		return m.openSession(key, session(kind, label), m.deps.Exec(h.Alias, m.sudo(h), k.ID, logs).Args, "")
+		return m.openSession(key, kind, label, m.deps.Exec(h.Alias, m.sudo(h), k.ID, logs).Args, "")
 	}
 	return tea.ExecProcess(m.deps.Exec(h.Alias, m.sudo(h), k.ID, logs), func(err error) tea.Msg {
 		return execDoneMsg{label: label, logs: logs, err: err}
@@ -262,146 +258,6 @@ func (m *Model) execDone(msg execDoneMsg) tea.Cmd {
 		return m.flash("Logs de " + msg.label + " fermés")
 	}
 	return m.flash("Shell dans " + msg.label + " fermé")
-}
-
-// ---------- rendu ----------
-
-// ctrSection rend l'en-tête et la liste des conteneurs de l'hôte, sur h lignes au plus.
-func (m *Model) ctrSection(host *inventory.Host, w, h int) []string {
-	k := strings.ToLower(host.Alias)
-	snap := m.snapshot(host)
-	focus := m.pane == paneCtr
-
-	title := stBright.Bold(true).Render("Conteneurs")
-	var sub string
-	var subStyle = stDim
-	switch {
-	case m.fetching[k]:
-		sub, subStyle = "◌ docker ps…", lipgloss.NewStyle().Foreground(colYellow)
-	case m.fetchErr[k] != "":
-		sub, subStyle = "docker ps impossible : "+m.fetchErr[k], stErr
-	case snap == nil:
-		sub = "r pour lancer docker ps"
-	case snap.Unavailable != "":
-		sub = snap.Unavailable
-	default:
-		sub = "docker ps " + state.Ago(snap.At, m.deps.Now())
-		if snap.Sudo {
-			sub += " · sudo"
-		}
-	}
-	if snap != nil && snap.Unavailable == "" {
-		title += stDim.Render(" · " + strconv.Itoa(len(snap.Containers)))
-	}
-	chip := lipgloss.NewStyle().Foreground(colKeyChip).Background(colBorder).Render(" → ")
-	if focus {
-		chip = lipgloss.NewStyle().Foreground(colOnSel).Background(colAccent).Render(" ← ")
-	}
-	// L'état du docker ps est posé sur le filet de séparation : « ──── docker ps il y a 2 min · sudo ».
-	sub = fit(sub, max(0, w-4))
-	rule := stDim.Render(strings.Repeat("─", max(2, w-lipgloss.Width(sub)-1))+" ") + subStyle.Render(sub)
-	lines := []string{rule, title + " " + chip}
-	if snap == nil || len(snap.Containers) == 0 || h <= len(lines) {
-		return lines
-	}
-
-	// Liste groupée par tâche ECS. sel : index actif (focus) ; passive : conteneur trouvé par la recherche.
-	sel, passive := -1, -1
-	if focus {
-		sel = m.ctrIdx
-	} else if r, ok := m.cur(); ok && r.kind == rowCtr {
-		for i, c := range m.containers(host) {
-			if c.ID == r.k.ID {
-				passive = i
-			}
-		}
-	}
-	groups := snap.Groups()
-	nameW := 0
-	for _, c := range docker.Flatten(groups) {
-		nameW = max(nameW, lipgloss.Width(ctrName(c)))
-	}
-	var body []string
-	target := 0
-	idx := 0
-	for _, g := range groups {
-		body = append(body, groupLine(g, w))
-		for _, c := range g.Items {
-			if idx == sel || idx == passive {
-				target = len(body)
-			}
-			body = append(body, ctrLine(c, w, nameW, idx == sel, idx == passive))
-			idx++
-		}
-	}
-	room := h - len(lines)
-	start := 0
-	if target >= room {
-		start = target - room + 1
-	}
-	end := min(len(body), start+room)
-	return append(lines, body[start:end]...)
-}
-
-func groupLine(g docker.Group, w int) string {
-	name := stSky.Bold(true).Render(g.Service)
-	if g.Standalone {
-		name = stSky.Bold(true).Render("hors ECS")
-	}
-	if g.Env != "" {
-		name += " " + stTag.Render(g.Env)
-	}
-	var meta []string
-	if g.Rev != "" {
-		meta = append(meta, "rév. "+g.Rev)
-	}
-	if g.Tag != "" && !g.System {
-		meta = append(meta, g.Tag)
-	}
-	right := stDim.Render(strings.Join(meta, " · "))
-	gap := max(1, w-lipgloss.Width(name)-lipgloss.Width(right))
-	return name + strings.Repeat(" ", gap) + right
-}
-
-func ctrName(k docker.Container) string {
-	if k.Standalone {
-		return k.Names
-	}
-	return k.Part
-}
-
-// ctrLine rend un conteneur. Le nom passe en priorité (longueur maxi des noms du nœud),
-// les ports prennent la place restante et disparaissent si le panneau est trop étroit.
-func ctrLine(k docker.Container, w, maxName int, active, passive bool) string {
-	c := cell{sel: active}
-	dot, col := "▣", colGreen
-	switch {
-	case !k.Running():
-		col = colRed
-	case k.Health() == "unhealthy":
-		col = colRed
-	case k.Health() == "starting":
-		col = colYellow
-	}
-	name := ctrName(k)
-	upW := 7
-	nameW := min(maxName+2, max(8, w-4-upW))
-	portsW := w - 4 - nameW - upW
-	if portsW < 8 {
-		nameW, portsW = w-4-upW, 0
-	}
-	base := stText
-	if passive {
-		base = stBright.Bold(true)
-	}
-	line := c.st(lipgloss.NewStyle().Foreground(col)).Render("  "+dot+" ") +
-		pad(c, c.st(base).Render(fit(name, nameW-1)), nameW) +
-		pad(c, c.st(stDim).Render(fit(k.PortsShort(), max(0, portsW-1))), portsW) +
-		c.st(stDim).Render(fmt.Sprintf("%*s", upW, fit(k.Uptime(), upW)))
-	if passive && !active {
-		line = lipgloss.NewStyle().Background(lipgloss.Color("#1f2937")).Render(line)
-	}
-	return pad(c, line, w)
 }
 
 // ctrCount compte les conteneurs connus d'un ensemble d'hôtes.

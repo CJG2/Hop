@@ -49,8 +49,8 @@ func onNovaRec1(t *testing.T) *fixture {
 func TestContainersDetail(t *testing.T) {
 	f := onNovaRec1(t)
 	s := f.screen()
-	for _, want := range []string{"Conteneurs · 19", "docker ps à l’instant · sudo", "kibana recette", "rév. 9 · 7.3.1",
-		"iam-v2 recette", "node-backend", "32786→5601", "6 h", "19 conteneurs"} {
+	for _, want := range []string{"Conteneurs Docker (19)", "à l’instant · r", "kibana #recette", "7.3.1 · rév. 9",
+		"iam-v2 #recette", "node-backend", "32786→5601", "32779→80 +1", "6 h", "19 conteneurs", "connecter", "docker ps"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("écran sans %q", want)
 		}
@@ -58,7 +58,7 @@ func TestContainersDetail(t *testing.T) {
 	// Terminal large : l'arbre ne prend que sa place, les ports s'affichent en entier.
 	f.m.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
 	s = f.screen()
-	for _, want := range []string{"32779→80, 32780→443", "5672→5672, 15672→15672", "il y a 3 h"} {
+	for _, want := range []string{"→ entrer", "docker ps · à l’instant · r", "5672→5672 +1", "il y a 3 h"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("160 colonnes : écran sans %q", want)
 		}
@@ -163,7 +163,7 @@ func (f *fixture) searchExit() { f.m.searching = false }
 func TestFetchErrorsAndUnavailable(t *testing.T) {
 	f := newFixture(t)
 	f.run(f.press("G", "r")) // github.com
-	if !strings.Contains(f.screen(), remote.NoShell) {
+	if s := f.screen(); !strings.Contains(s, "Pas de shell distant utilisable") || !strings.Contains(s, "indisponible") {
 		t.Errorf("github.com doit dire « %s »", remote.NoShell)
 	}
 	f.press("right")
@@ -173,7 +173,7 @@ func TestFetchErrorsAndUnavailable(t *testing.T) {
 
 	f.press("k", "k") // VM-OPS-PROD
 	f.run(f.press("r"))
-	if !strings.Contains(f.screen(), "docker ps impossible") {
+	if s := f.screen(); !strings.Contains(s, "Docker ps impossible") || !strings.Contains(s, "Operation timed out") {
 		t.Error("l'échec de docker ps doit s'afficher")
 	}
 	// Un hôte injoignable n'est pas réinterrogé par r.
