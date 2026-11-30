@@ -192,7 +192,7 @@ func (m *Model) helpEntries() []helpEntry {
 	}
 	if m.deps.Sessions != nil {
 		e = append(e,
-			h("Ctrl+G", "liste ⇄ dernière session", colPurple), h("Ctrl+← / →", "onglet précédent / suivant", colPurple), h("Ctrl+1…9", "onglet n (si le terminal le permet)", colPurple), h("Ctrl+G puis 1…9", "onglet n, depuis une session", colPurple), h("1…9 (liste)", "onglet n (avec ou sans Maj)", colPurple),
+			h("Ctrl+G", "liste ⇄ dernière session", colPurple), h("Maj+← / →", "onglet précédent / suivant", colPurple), h("Ctrl+1…9", "onglet n (si le terminal le permet)", colPurple), h("Ctrl+G puis 1…9", "onglet n, depuis une session", colPurple), h("1…9 (liste)", "onglet n (avec ou sans Maj)", colPurple),
 			h("Alt+1…9", "partout : onglet n (Alt+0 : liste)", colPurple),
 			h("Ctrl+D / exit", "fermer la session", colPurple), h("Esc", "liste : effacer, puis revenir en session", colPurple),
 			h("Maj+PgUp", "historique d’une session (q pour sortir)", colPurple), h("fenêtre fermée", "les sessions continuent : relance hop", colPurple),
