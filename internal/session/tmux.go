@@ -259,6 +259,8 @@ set -g window-style "bg=#121316,fg=#d6d8dc"
 set -g window-active-style "bg=#121316,fg=#d6d8dc"
 
 # Ctrl+G : de la liste vers la dernière session, de toute session vers la liste.
+# Depuis une session, Ctrl+G puis un chiffre : c'est la liste (Hop) qui lit le chiffre.
+# Pas de table de touches tmux ici : tmux y avalerait toute autre touche tapée après Ctrl+G.
 bind-key -n C-g if-shell -F "#{==:#{window_name},hop}" "last-window" "select-window -t :=hop"
 bind-key -n M-0 select-window -t :=hop
 `)
@@ -284,7 +286,7 @@ set -g status-interval 0
 set -g status-style "bg=#0c0d10,fg=#8b919c"
 set -g status-left ""
 set -g status-right-length 60
-set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},Maj+1…9 onglet · Esc ou Ctrl+G revenir à la session,Ctrl+G liste des hôtes · Alt+1…9 onglet} "
+set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},1…9 onglet · Esc ou Ctrl+G revenir à la session,Ctrl+G liste · Ctrl+G puis 1…9 onglet} "
 set -g window-status-separator "#[fg=#2c2f36]│"
 set -g window-status-format "#[fg=#8b919c]#{?#{==:#W,hop}, ◆ hop , #I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#8b919c] #W }"
 set -g window-status-current-format "#[bg=#121316]#[fg=#f3f4f6]#[bold]#{?#{==:#W,hop}, #[fg=#2bb3d9]◆#[fg=#f3f4f6] hop , #[fg=#8b919c]#I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#f3f4f6] #W }#[default]"

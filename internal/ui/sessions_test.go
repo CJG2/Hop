@@ -172,9 +172,10 @@ func TestShiftNumberSelectsTab(t *testing.T) {
 	f.run(f.press("enter"))      // onglet 1 : ssh-nova-prod1
 	f.run(f.press("j", "enter")) // onglet 2 : ssh-nova-prod2
 	f.press("2")                 // Maj+2 en AZERTY
+	f.press("é")                 // la même touche sans Maj (après Ctrl+G depuis une session)
 	f.press("@")                 // Maj+2 en QWERTY
-	f.press("1")
-	if fmt.Sprint(s.selected) != "[2 2 1]" {
+	f.press("&")                 // touche 1 sans Maj en AZERTY
+	if fmt.Sprint(s.selected) != "[2 2 2 1]" {
 		t.Fatalf("onglets choisis = %v", s.selected)
 	}
 	// Onglet inexistant : on le dit.
@@ -185,7 +186,7 @@ func TestShiftNumberSelectsTab(t *testing.T) {
 	// Dans la recherche, les chiffres s'écrivent (IP…), ils ne changent pas d'onglet.
 	f.press("/")
 	f.typeText("10.200.0.19")
-	if len(s.selected) != 3 || f.m.query != "10.200.0.19" {
+	if len(s.selected) != 4 || f.m.query != "10.200.0.19" {
 		t.Fatalf("recherche : %v %q", s.selected, f.m.query)
 	}
 	// Sans tmux, les chiffres ne font rien.

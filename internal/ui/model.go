@@ -303,7 +303,7 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.enter()
 	case "/":
 		m.searching = true
-	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "!", "@", "#", "$", "%", "^", "&", "*", "(":
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "&", "é", "\"", "'", "(", "§", "è", "!", "ç", "@", "#", "$", "%", "^", "*":
 		return m.selectTab(k)
 	case "?":
 		m.help = true
@@ -531,11 +531,16 @@ func (m *Model) flash(text string) tea.Cmd {
 	return tea.Tick(m.deps.ToastTTL, func(time.Time) tea.Msg { return toastDoneMsg{id: id} })
 }
 
-// tabKeys : Maj+chiffre donne le chiffre en AZERTY, et ces symboles en QWERTY.
-const tabKeys = "!@#$%^&*("
+// Touches de la rangée des chiffres, pour l'onglet n (index + 1) :
+//   - AZERTY : le chiffre avec Maj, la touche seule sans Maj (& é " ' ( § è ! ç) ;
+//   - QWERTY : les symboles de Maj+chiffre qui ne prêtent pas à confusion avec l'AZERTY.
+var (
+	azertyRow = []string{"&", "é", "\"", "'", "(", "§", "è", "!", "ç"}
+	qwertyRow = []string{"", "@", "#", "$", "%", "^", "", "*", ""}
+)
 
-// selectTab ouvre l'onglet n depuis la liste (Maj+n). Dans une session, ces touches
-// restent au shell distant : on y passe par Ctrl+G puis Maj+n, ou Alt+n.
+// selectTab ouvre l'onglet n depuis la liste. Depuis une session : Ctrl+G (retour à la
+// liste) puis la touche n — dans une session, ces touches restent au shell distant.
 func (m *Model) selectTab(k tea.KeyPressMsg) tea.Cmd {
 	if m.deps.Sessions == nil {
 		return nil
@@ -544,9 +549,14 @@ func (m *Model) selectTab(k tea.KeyPressMsg) tea.Cmd {
 	if key == "" {
 		key = k.String()
 	}
-	n := strings.IndexAny(tabKeys, key) + 1
-	if key >= "1" && key <= "9" {
+	n := 0
+	if len(key) == 1 && key >= "1" && key <= "9" {
 		n = int(key[0] - '0')
+	}
+	for i := range azertyRow {
+		if key == azertyRow[i] || key == qwertyRow[i] {
+			n = i + 1
+		}
 	}
 	if n <= 0 {
 		return nil

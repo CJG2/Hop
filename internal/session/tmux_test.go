@@ -229,3 +229,58 @@ func TestSelect(t *testing.T) {
 		t.Fatalf("onglet inexistant : %v", err)
 	}
 }
+
+// TestCtrlGKeepsNextKey envoie de vraies frappes à un client attaché (send-keys -K) :
+// elles passent par les raccourcis, comme au clavier. Après Ctrl+G, la touche suivante
+// doit arriver à la liste (Hop la lit : chiffre = onglet), jamais être avalée.
+func TestCtrlGKeepsNextKey(t *testing.T) {
+	tm, conf := realTmux(t)
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Skip("script absent")
+	}
+	// La « liste » est ici un simple cat, pour voir ce qu'elle reçoit.
+	tm.mustRun(t, "-f", conf, "new-session", "-d", "-x", "100", "-y", "30", "-s", Name, "-n", Name, "--", "cat")
+	for _, w := range []string{"a", "b"} {
+		if err := tm.Open("host:"+w, "host", w, []string{"cat"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	client := exec.Command("script", "-q", "/dev/null", "tmux", "-L", tm.Socket, "attach-session", "-t", Name)
+	client.Env = withoutTMUX(os.Environ())
+	stdin, err := client.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { stdin.Close(); _ = client.Process.Kill(); _ = client.Wait() })
+	var name string
+	for deadline := time.Now().Add(5 * time.Second); name == "" && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		name, _ = tm.run("list-clients", "-F", "#{client_name}")
+	}
+	if name == "" {
+		t.Fatal("client tmux non attaché")
+	}
+	keys := func(k ...string) {
+		for _, key := range k {
+			tm.mustRun(t, "send-keys", "-K", "-c", name, key)
+		}
+		time.Sleep(150 * time.Millisecond)
+	}
+
+	keys("C-g", "é", "2") // depuis la session b : Ctrl+G, puis la touche 2 (sans et avec Maj)
+	if got := tm.current(t); got != "0 hop" {
+		t.Fatalf("Ctrl+G depuis une session : %q", got)
+	}
+	if pane := tm.mustRun(t, "capture-pane", "-p", "-t", Name+":0"); !strings.Contains(pane, "é2") {
+		t.Fatalf("la liste doit recevoir é et 2 (Hop les lit comme onglet 2) : %q", pane)
+	}
+	keys("C-g", "l", "s") // vers la dernière session : « ls » arrive entier
+	if got := tm.current(t); got != "2 b" {
+		t.Fatalf("Ctrl+G depuis la liste : %q", got)
+	}
+	if pane := tm.mustRun(t, "capture-pane", "-p", "-t", Name+":2"); !strings.Contains(pane, "ls") {
+		t.Fatalf("« ls » doit arriver entier dans la session : %q", pane)
+	}
+}
