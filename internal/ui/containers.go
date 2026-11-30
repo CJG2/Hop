@@ -240,6 +240,14 @@ func (m *Model) exec(h *inventory.Host, k docker.Container, logs bool) tea.Cmd {
 		return m.flash(h.Alias + " est injoignable (p pour repinger)")
 	}
 	label := strings.TrimPrefix(h.Alias, "ssh-") + " › " + k.Label()
+	if m.deps.Sessions != nil {
+		kind := "exec"
+		if logs {
+			kind = "logs"
+		}
+		key := kind + ":" + strings.ToLower(h.Alias) + ":" + k.ID
+		return m.openSession(key, session(kind, label), m.deps.Exec(h.Alias, m.sudo(h), k.ID, logs).Args, "")
+	}
 	return tea.ExecProcess(m.deps.Exec(h.Alias, m.sudo(h), k.ID, logs), func(err error) tea.Msg {
 		return execDoneMsg{label: label, logs: logs, err: err}
 	})

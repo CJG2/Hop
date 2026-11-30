@@ -5,6 +5,9 @@ Client SSH en TUI, pensé pour remplacer sshm : arbre cluster › hôtes lu depu
 référence est décrit par `hop-prototype.html` (à ouvrir dans un navigateur).
 
 ```sh
+go install ./cmd/hop        # installe le binaire hop (recommandé : les onglets relancent ce binaire)
+hop                         # interface (onglets tmux si tmux est installé)
+HOP_NO_TMUX=1 hop           # sans onglets : ssh en plein écran puis retour à la liste
 go run ./cmd/hop            # interface
 go run ./cmd/hop check      # lit la config, liste les hôtes, vérifie la réécriture (n'écrit rien)
 go test ./...
@@ -18,6 +21,12 @@ go test ./...
   lignes concernées changent, et chaque écriture est précédée d'une sauvegarde dans
   `~/.local/state/hop/backups/`. Renommer un cluster écrit `# hop: cluster=<nom>` sans
   toucher aux alias ; `# hop: cluster=-` force un hôte dans « sans cluster ».
+- Sessions : avec tmux, `hop` s'ouvre dans un serveur tmux dédié (`tmux -L hop`, sa propre
+  configuration, sans préfixe ; `~/.tmux.conf` n'est pas lu). Chaque session ssh,
+  `docker exec` ou `docker logs` a son onglet ; Ctrl+G passe de la liste à la dernière
+  session et inversement, Alt+1…9 change d'onglet, Alt+0 revient à la liste. Fermer le
+  terminal ne ferme rien : relancer `hop` retrouve les sessions. `q` les ferme toutes,
+  après confirmation.
 - Au lancement, Hop pingue les hôtes (TCP sur le port SSH) puis lance `docker ps` sur ceux
   qui répondent. Conteneurs groupés par service ECS (labels de l'agent), `docker` ou
   `sudo -n docker` détecté par hôte. Hop ne modifie jamais les conteneurs.

@@ -29,11 +29,13 @@ type Deps struct {
 	Cache    *docker.Cache                                                 // derniers docker ps connus
 	// AutoDocker : au lancement, pinger tous les hôtes puis lancer docker ps sur ceux qui répondent.
 	AutoDocker  bool
-	Manager     Manager       // ajout / édition / suppression (nil : lecture seule)
-	DefaultUser string        // utilisateur local, proposé pour un nouvel hôte
-	Home        string        // pour afficher « ~ » dans les chemins
-	OnError     func(error)   // erreurs non bloquantes (sauvegarde de l'état…)
-	ToastTTL    time.Duration // durée d'affichage des messages (défaut 3 s)
+	Manager     Manager // ajout / édition / suppression (nil : lecture seule)
+	DefaultUser string  // utilisateur local, proposé pour un nouvel hôte
+	// Sessions ouvre les sessions dans des onglets (tmux) ; nil : plein écran puis retour.
+	Sessions Sessions
+	Home     string        // pour afficher « ~ » dans les chemins
+	OnError  func(error)   // erreurs non bloquantes (sauvegarde de l'état…)
+	ToastTTL time.Duration // durée d'affichage des messages (défaut 3 s)
 }
 
 type Model struct {
@@ -61,12 +63,26 @@ type Model struct {
 	pane     pane
 	ctrIdx   int
 
-	form *form // formulaire ouvert (ajout, édition, confirmation de suppression)
+	form    *form // formulaire ouvert (ajout, édition, confirmation de suppression)
+	helpOff int   // défilement de l'aide
 
 	toast   string
 	toastID int
 
 	w, h int
+}
+
+// Sessions gère les onglets de sessions (implémenté par session.Tmux).
+type Sessions interface {
+	Open(key, name string, argv []string) error
+	Count() int
+	Last() error
+	KillAll() error
+}
+
+type sessionMsg struct {
+	alias string
+	err   error
 }
 
 type sshDoneMsg struct {
@@ -200,6 +216,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case sshDoneMsg:
 		return m, m.sshDone(msg)
+	case sessionMsg:
+		return m, m.sessionOpened(msg)
 	case pingMsg:
 		return m, m.pingDone(msg)
 	case dockerMsg:
@@ -216,8 +234,8 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	s := k.String()
-	if s == "ctrl+c" {
-		return tea.Quit
+	if s == "ctrl+c" && m.form == nil {
+		return m.quit()
 	}
 	if m.form != nil {
 		return m.formKey(k)
@@ -225,7 +243,15 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.help {
 		switch s {
 		case "esc", "?", "q", "enter":
-			m.help = false
+			m.help, m.helpOff = false, 0
+		case "down", "j":
+			m.helpOff++
+		case "up", "k":
+			m.helpOff--
+		case "pgdown", "space":
+			m.helpOff += 10
+		case "pgup":
+			m.helpOff -= 10
 		}
 		return nil
 	}
@@ -239,7 +265,7 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	}
 	switch s {
 	case "q":
-		return tea.Quit
+		return m.quit()
 	case "down", "j":
 		m.setSel(m.sel + 1)
 	case "up", "k":
@@ -293,6 +319,10 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		} else if m.scope != scopeAll {
 			m.scope = scopeAll
 			m.refresh()
+		} else if m.deps.Sessions != nil && m.deps.Sessions.Count() > 0 {
+			if err := m.deps.Sessions.Last(); err != nil {
+				return m.flash("Retour à la session impossible : " + err.Error())
+			}
 		}
 	}
 	return nil
@@ -402,9 +432,48 @@ func (m *Model) connect(h *inventory.Host) tea.Cmd {
 		m.selKey = row{kind: rowHost, h: h}.key()
 		m.setQuery("")
 	}
+	if m.deps.Sessions != nil {
+		return m.openSession("host:"+strings.ToLower(alias), session("host", alias), m.deps.SSH(alias).Args, alias)
+	}
 	return tea.ExecProcess(m.deps.SSH(alias), func(err error) tea.Msg {
 		return sshDoneMsg{alias: alias, err: err}
 	})
+}
+
+// openSession ouvre (ou rouvre) un onglet ; alias non vide : on note la connexion.
+func (m *Model) openSession(key, name string, argv []string, alias string) tea.Cmd {
+	s := m.deps.Sessions
+	return func() tea.Msg { return sessionMsg{alias: alias, err: s.Open(key, name, argv)} }
+}
+
+func (m *Model) sessionOpened(msg sessionMsg) tea.Cmd {
+	if msg.err != nil {
+		return m.flash("Ouverture de la session impossible : " + msg.err.Error())
+	}
+	if msg.alias != "" {
+		m.st.MarkSeen(msg.alias, m.deps.Now())
+		if err := m.st.Save(); err != nil {
+			m.deps.OnError(err)
+		}
+	}
+	return nil
+}
+
+// session nomme un onglet : « ● ssh-nova-rec1 », « ▣ nova-rec1 › iam-v2/web », « ≡ … ».
+func session(kind, name string) string {
+	icon := map[string]string{"host": "●", "exec": "▣", "logs": "≡"}[kind]
+	return icon + " " + name
+}
+
+// quit ferme Hop ; avec des sessions ouvertes, on demande confirmation (elles seront fermées).
+func (m *Model) quit() tea.Cmd {
+	if m.deps.Sessions != nil {
+		if n := m.deps.Sessions.Count(); n > 0 {
+			m.form = &form{kind: formQuit, title: "Quitter hop", delCount: n}
+			return nil
+		}
+	}
+	return tea.Quit
 }
 
 // sshDone traite le retour de ssh. Le code 255 est l'erreur de ssh lui-même ; les

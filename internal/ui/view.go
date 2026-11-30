@@ -143,6 +143,8 @@ func (m *Model) footer() string {
 	}
 	var keys [][2]string
 	switch {
+	case m.form != nil && m.form.kind == formQuit:
+		keys = [][2]string{{"y", "quitter"}, {"n Esc", "rester"}}
 	case m.form != nil && m.form.kind == formDelete:
 		keys = [][2]string{{"y", "confirmer"}, {"n Esc", "annuler"}}
 	case m.form != nil:
@@ -155,6 +157,9 @@ func (m *Model) footer() string {
 		keys = [][2]string{{"↑↓", "conteneur"}, {"⏎", "shell"}, {"l", "logs"}, {"y", "copier docker exec"}, {"r", "docker ps"}, {"←", "retour"}}
 	default:
 		keys = [][2]string{{"↑↓", "naviguer"}, {"⏎", "connecter"}, {"→", "conteneurs"}, {"/", "chercher"}, {"p", "ping"}, {"r", "docker ps"}, {"Tab", "filtre"}, {"?", "aide"}, {"q", "quitter"}}
+		if m.deps.Sessions != nil {
+			keys = append(keys[:len(keys)-2], [2]string{"Ctrl+G", "session"}, keys[len(keys)-2], keys[len(keys)-1])
+		}
 		if r, ok := m.cur(); ok && r.kind == rowCtr {
 			keys = [][2]string{{"⏎", "shell"}, {"l", "logs"}, {"→", "voir dans la liste"}, {"y", "copier docker exec"}, {"←", "nœud"}, {"Esc", "effacer"}}
 		}
@@ -416,18 +421,44 @@ func (m *Model) helpBox() string {
 		{"Conteneurs", [][2]string{{"→", "entrer dans les conteneurs de l’hôte"}, {"⏎", "shell dans le conteneur (bash, sinon sh)"}, {"l", "suivre les logs (Ctrl+C pour revenir)"}, {"r", "relancer docker ps (hôte ou cluster)"}, {"y", "copier la commande docker exec"}, {"←  Esc", "revenir à la liste"}}},
 		{"Divers", [][2]string{{"y", "copier la commande ssh"}, {"?", "afficher / masquer cette aide"}, {"q  Ctrl+C", "quitter"}}},
 		{"Gestion (écrit dans ~/.ssh/config, avec sauvegarde)", [][2]string{{"a", "ajouter un hôte (coller une commande ssh remplit les champs)"}, {"c", "créer un cluster à partir d’une plage d’IP"}, {"e", "éditer, renommer, déplacer"}, {"d", "supprimer (y/n ; k garde les hôtes d’un cluster)"}}},
-		{"Bientôt", [][2]string{{"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
+	}
+	if m.deps.Sessions != nil {
+		sections = append(sections, struct {
+			title string
+			keys  [][2]string
+		}{"Sessions (onglets)", [][2]string{
+			{"⏎ / exec / logs", "ouvrent un onglet, ou rouvrent celui qui existe"},
+			{"Ctrl+G", "liste ⇄ dernière session (Esc aussi depuis la liste)"},
+			{"Alt+1…9  Alt+0", "onglet n · la liste"},
+			{"Maj+PgUp", "remonter dans l’historique d’une session (q pour sortir)"},
+			{"Ctrl+D / exit", "fermer la session (retour à la liste)"},
+			{"fermer le terminal", "les sessions continuent : relance hop pour les retrouver"},
+		}})
+	} else {
+		sections = append(sections, struct {
+			title string
+			keys  [][2]string
+		}{"Sessions", [][2]string{{"brew install tmux", "pour des onglets et Ctrl+G sans quitter les sessions"}}})
 	}
 	var b strings.Builder
-	b.WriteString(stAccent.Render("Raccourcis clavier") + "\n")
+	var lines []string
 	for _, s := range sections {
-		b.WriteString("\n" + stSky.Bold(true).Render(s.title) + "\n")
+		lines = append(lines, "", stSky.Bold(true).Render(s.title))
 		for _, k := range s.keys {
-			b.WriteString(stKey.Render(fmt.Sprintf("  %-18s", k[0])) + stDim.Render(k[1]) + "\n")
+			lines = append(lines, stKey.Render(fmt.Sprintf("  %-18s", k[0]))+stDim.Render(k[1]))
 		}
 	}
+	// L'aide défile (↑↓) quand elle ne tient pas : en-tête 1, bordures et marges 4, titre 1.
+	room := max(3, m.h-5-4-1)
+	m.helpOff = min(max(m.helpOff, 0), max(0, len(lines)-room))
+	title := stAccent.Render("Raccourcis clavier")
+	if len(lines) > room {
+		title += stDim.Render("   ↑↓ défiler · " + strconv.Itoa(m.helpOff+room) + "/" + strconv.Itoa(len(lines)))
+		lines = lines[m.helpOff : m.helpOff+room]
+	}
+	b.WriteString(title + "\n" + strings.Join(lines, "\n"))
 	return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colAccent).
-		Padding(1, 3).Render(strings.TrimRight(b.String(), "\n"))
+		Padding(1, 3).Render(b.String())
 }
 
 // ---------- utilitaires ----------

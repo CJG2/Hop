@@ -32,6 +32,7 @@ const (
 	formAddCluster
 	formEditCluster
 	formDelete
+	formQuit // confirmation : quitter ferme aussi les sessions ouvertes
 )
 
 type formField struct {
@@ -210,6 +211,19 @@ func (m *Model) openDelete() tea.Cmd {
 func (m *Model) formKey(k tea.KeyPressMsg) tea.Cmd {
 	f := m.form
 	s := k.String()
+	if f.kind == formQuit {
+		switch s {
+		case "y", "Y", "enter":
+			m.form = nil
+			if err := m.deps.Sessions.KillAll(); err != nil {
+				m.deps.OnError(err)
+			}
+			return tea.Quit
+		case "n", "N", "esc", "q", "ctrl+c":
+			m.form = nil
+		}
+		return nil
+	}
 	if f.kind == formDelete {
 		switch s {
 		case "y", "Y", "enter":
@@ -404,6 +418,13 @@ func (m *Model) formBox() string {
 	var b strings.Builder
 	b.WriteString(stAccent.Render(f.title) + "\n\n")
 
+	if f.kind == formQuit {
+		b.WriteString(stText.Render(plural(f.delCount, "session SSH est ouverte", "sessions SSH sont ouvertes")+".") + "\n")
+		b.WriteString(stDim.Render("Quitter hop les ferme toutes (sans toucher aux serveurs ni aux conteneurs).") + "\n")
+		b.WriteString(stDim.Render("Pour les garder, ferme simplement la fenêtre du terminal : hop les retrouvera.") + "\n\n")
+		b.WriteString(stKey.Render("y") + stDim.Render(" quitter et fermer les sessions   ") + stKey.Render("n") + stDim.Render(" annuler"))
+		return lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colYellow).Padding(1, 2).Width(w).Render(b.String())
+	}
 	if f.kind == formDelete {
 		if f.delHost {
 			b.WriteString(stText.Render("Le bloc Host « "+f.target+" » sera retiré de ") + stBright.Render(m.tilde(m.deps.Manager.MainFile())) + stText.Render(".") + "\n")

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"syscall"
 	"text/tabwriter"
 	"time"
 
@@ -24,6 +25,7 @@ import (
 	"github.com/CJG2/Hop/internal/manage"
 	"github.com/CJG2/Hop/internal/probe"
 	"github.com/CJG2/Hop/internal/remote"
+	"github.com/CJG2/Hop/internal/session"
 	"github.com/CJG2/Hop/internal/sshconfig"
 	"github.com/CJG2/Hop/internal/state"
 	"github.com/CJG2/Hop/internal/ui"
@@ -36,6 +38,14 @@ func main() {
 	var err error
 	switch {
 	case len(args) == 0:
+		// Hors de son tmux, Hop s'y relance (onglets, Ctrl+G, sessions qui survivent au
+		// terminal). Sans tmux, ou avec HOP_NO_TMUX=1 : plein écran puis retour à la liste.
+		if os.Getenv(session.EnvInner) == "" && os.Getenv("HOP_NO_TMUX") == "" {
+			if t := session.New(); t.Available() {
+				err = launch(t) // ne revient qu'en cas d'échec
+				fmt.Fprintln(os.Stderr, "hop : onglets indisponibles ("+err.Error()+"), mode plein écran")
+			}
+		}
 		err = run("~/.ssh/config")
 	case args[0] == "check":
 		path := "~/.ssh/config"
@@ -69,6 +79,17 @@ func run(path string) error {
 	inv := mgr.Inventory()
 	r := remote.New(filepath.Join(dir, "cm"))
 
+	// Dans le tmux de Hop, les sessions s'ouvrent dans des onglets.
+	inTmux := os.Getenv(session.EnvInner) != ""
+	var sessions ui.Sessions
+	if inTmux {
+		sessions = session.New()
+	}
+	sshCommand := func(args []string) *exec.Cmd {
+		argv := session.Wrap(args, inTmux)
+		return exec.Command(argv[0], argv[1:]...)
+	}
+
 	var saveErr error
 	m := ui.New(inv, state.Load(dir), ui.Deps{
 		SSH:  func(alias string) *exec.Cmd { return sshCommand(r.Session(alias)) },
@@ -87,6 +108,7 @@ func run(path string) error {
 		AutoDocker:  true,
 		Manager:     mgr,
 		DefaultUser: localUser(),
+		Sessions:    sessions,
 		Home:        home,
 		OnError:     func(err error) { saveErr = err },
 	})
@@ -102,18 +124,6 @@ func run(path string) error {
 	return nil
 }
 
-// sshCommand lance ssh avec ces arguments. En cas d'échec de ssh lui-même (code 255), on
-// attend Entrée pour que le message d'erreur reste lisible avant le retour à la liste.
-func sshCommand(args []string) *exec.Cmd {
-	const script = `ssh "$@"; rc=$?
-if [ "$rc" -eq 255 ]; then
-  printf '\n\033[33mhop › ssh a échoué (code 255). Entrée pour revenir à la liste…\033[0m'
-  read -r _
-fi
-exit "$rc"`
-	return exec.Command("sh", append([]string{"-c", script, "hop"}, args...)...)
-}
-
 // copyToClipboard essaie les outils du système ; sans eux, l'interface passe par OSC 52.
 func copyToClipboard(text string) error {
 	for _, c := range [][]string{{"pbcopy"}, {"wl-copy"}, {"xclip", "-selection", "clipboard"}, {"xsel", "--clipboard", "--input"}} {
@@ -125,6 +135,34 @@ func copyToClipboard(text string) error {
 		return cmd.Run()
 	}
 	return errors.New("aucun outil de presse-papiers")
+}
+
+// launch remplace le processus courant par le client tmux de Hop.
+func launch(t *session.Tmux) error {
+	dir, err := state.Dir()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	conf := filepath.Join(dir, "tmux.conf")
+	if err := session.WriteConfig(conf); err != nil {
+		return err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	args, err := t.LaunchArgs(conf, exe)
+	if err != nil {
+		return err
+	}
+	bin, err := exec.LookPath(t.Bin)
+	if err != nil {
+		return err
+	}
+	return syscall.Exec(bin, args, session.LaunchEnv())
 }
 
 func localUser() string {
