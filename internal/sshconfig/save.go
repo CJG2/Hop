@@ -91,11 +91,13 @@ func backup(path string, data []byte, opts SaveOptions) error {
 	if err := os.MkdirAll(opts.BackupDir, 0o700); err != nil {
 		return err
 	}
-	// ~/.ssh/config.d/work → config.d_work.20261130-143005.000
+	// ~/.ssh/config → ssh_config.20261130-143005.000 ; ~/.ssh/config.d/work → config.d_work.…
+	// (sans point initial : la sauvegarde ne doit pas être un fichier caché).
 	name := strings.TrimPrefix(filepath.ToSlash(path), "/")
 	if parts := strings.Split(name, "/"); len(parts) >= 2 {
 		name = strings.Join(parts[len(parts)-2:], "_")
 	}
+	name = strings.TrimLeft(name, ".")
 	name += "." + opts.Now().Format("20060102-150405.000")
 	return os.WriteFile(filepath.Join(opts.BackupDir, name), data, 0o600)
 }

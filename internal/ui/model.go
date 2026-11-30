@@ -28,10 +28,12 @@ type Deps struct {
 	Exec     func(alias string, sudo bool, id string, logs bool) *exec.Cmd // docker exec / logs
 	Cache    *docker.Cache                                                 // derniers docker ps connus
 	// AutoDocker : au lancement, pinger tous les hôtes puis lancer docker ps sur ceux qui répondent.
-	AutoDocker bool
-	Home       string        // pour afficher « ~ » dans les chemins
-	OnError    func(error)   // erreurs non bloquantes (sauvegarde de l'état…)
-	ToastTTL   time.Duration // durée d'affichage des messages (défaut 3 s)
+	AutoDocker  bool
+	Manager     Manager       // ajout / édition / suppression (nil : lecture seule)
+	DefaultUser string        // utilisateur local, proposé pour un nouvel hôte
+	Home        string        // pour afficher « ~ » dans les chemins
+	OnError     func(error)   // erreurs non bloquantes (sauvegarde de l'état…)
+	ToastTTL    time.Duration // durée d'affichage des messages (défaut 3 s)
 }
 
 type Model struct {
@@ -58,6 +60,8 @@ type Model struct {
 	autoDone map[string]bool   // docker ps automatique déjà lancé dans cette session
 	pane     pane
 	ctrIdx   int
+
+	form *form // formulaire ouvert (ajout, édition, confirmation de suppression)
 
 	toast   string
 	toastID int
@@ -187,6 +191,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.keepVisible()
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
+	case tea.PasteMsg:
+		switch {
+		case m.form != nil:
+			m.formPaste(msg.Content)
+		case m.searching:
+			m.typed(m.query + strings.TrimSpace(msg.Content))
+		}
 	case sshDoneMsg:
 		return m, m.sshDone(msg)
 	case pingMsg:
@@ -207,6 +218,9 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 	s := k.String()
 	if s == "ctrl+c" {
 		return tea.Quit
+	}
+	if m.form != nil {
+		return m.formKey(k)
 	}
 	if m.help {
 		switch s {
@@ -249,6 +263,14 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.right()
 	case "r":
 		return m.refreshSel()
+	case "a":
+		return m.openAddHost()
+	case "c":
+		return m.openNewCluster()
+	case "e":
+		return m.openEdit()
+	case "d", "delete":
+		return m.openDelete()
 	case "enter":
 		return m.enter()
 	case "/":

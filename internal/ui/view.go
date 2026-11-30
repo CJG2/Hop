@@ -30,7 +30,9 @@ func (m *Model) render() string {
 		return stDim.Render("hop : agrandis le terminal (60×12 minimum)")
 	}
 	var body string
-	if m.help {
+	if m.form != nil {
+		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.formBox())
+	} else if m.help {
 		body = lipgloss.Place(m.w, m.h-5, lipgloss.Center, lipgloss.Center, m.helpBox())
 	} else {
 		leftW := m.leftWidth()
@@ -141,6 +143,10 @@ func (m *Model) footer() string {
 	}
 	var keys [][2]string
 	switch {
+	case m.form != nil && m.form.kind == formDelete:
+		keys = [][2]string{{"y", "confirmer"}, {"n Esc", "annuler"}}
+	case m.form != nil:
+		keys = [][2]string{{"Tab ↑↓", "champ"}, {"←→", "choix"}, {"⏎", "enregistrer"}, {"Esc", "annuler"}}
 	case m.help:
 		keys = [][2]string{{"Esc", "fermer l’aide"}}
 	case m.searching:
@@ -409,7 +415,8 @@ func (m *Model) helpBox() string {
 		{"Ping", [][2]string{{"p", "pinger l’hôte, ou tout le cluster sélectionné"}, {"P", "pinger tous les hôtes"}, {"Tab / Maj+Tab", "filtre : tous, joignables, injoignables"}, {"Esc", "revenir au filtre « tous »"}}},
 		{"Conteneurs", [][2]string{{"→", "entrer dans les conteneurs de l’hôte"}, {"⏎", "shell dans le conteneur (bash, sinon sh)"}, {"l", "suivre les logs (Ctrl+C pour revenir)"}, {"r", "relancer docker ps (hôte ou cluster)"}, {"y", "copier la commande docker exec"}, {"←  Esc", "revenir à la liste"}}},
 		{"Divers", [][2]string{{"y", "copier la commande ssh"}, {"?", "afficher / masquer cette aide"}, {"q  Ctrl+C", "quitter"}}},
-		{"Bientôt", [][2]string{{"a c e d", "ajouter, créer, éditer, supprimer (étape 4)"}, {"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
+		{"Gestion (écrit dans ~/.ssh/config, avec sauvegarde)", [][2]string{{"a", "ajouter un hôte (coller une commande ssh remplit les champs)"}, {"c", "créer un cluster à partir d’une plage d’IP"}, {"e", "éditer, renommer, déplacer"}, {"d", "supprimer (y/n ; k garde les hôtes d’un cluster)"}}},
+		{"Bientôt", [][2]string{{"Ctrl+G  Alt+1…9", "onglets de sessions (étape 5)"}}},
 	}
 	var b strings.Builder
 	b.WriteString(stAccent.Render("Raccourcis clavier") + "\n")

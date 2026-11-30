@@ -5,7 +5,8 @@
 //   - un commentaire « # hop: cluster=X » place l'hôte dans le cluster X ;
 //   - sinon, les hôtes dont l'alias se termine par un numéro et qui partagent la même
 //     racine forment un cluster, à partir de 2 hôtes (ssh-nova-prod1…4 → nova-prod) ;
-//   - les autres vont dans le groupe « sans cluster », toujours affiché en dernier.
+//   - les autres vont dans le groupe « sans cluster », toujours affiché en dernier ;
+//     « # hop: cluster=- » y force un hôte même si son nom formerait un cluster.
 package inventory
 
 import (
@@ -17,13 +18,16 @@ import (
 // SoloName est le nom affiché du groupe des hôtes isolés.
 const SoloName = "sans cluster"
 
+// NoCluster, comme valeur de « # hop: cluster= », force l'hôte dans « sans cluster ».
+const NoCluster = "-"
+
 type Inventory struct {
 	Clusters []*Cluster
 }
 
 type Cluster struct {
 	Name  string
-	Tags  []string // union des tags de ses hôtes, dans l'ordre d'apparition
+	Tags  []string // tags communs à tous ses hôtes
 	Hosts []*Host
 	Solo  bool // groupe « sans cluster »
 }
@@ -79,7 +83,9 @@ func Build(hosts []sshconfig.Host, defaultUser string) *Inventory {
 			h.User = defaultUser
 		}
 		name := sh.Meta.Cluster
-		if name == "" {
+		if name == NoCluster {
+			name = ""
+		} else if name == "" {
 			if s, ok := Stem(sh.Alias); ok && stems[strings.ToLower(s)] >= 2 {
 				name = s
 			}
@@ -95,11 +101,9 @@ func Build(hosts []sshconfig.Host, defaultUser string) *Inventory {
 		}
 		h.Cluster = c
 		c.Hosts = append(c.Hosts, h)
-		for _, t := range h.Tags {
-			if !contains(c.Tags, t) {
-				c.Tags = append(c.Tags, t)
-			}
-		}
+	}
+	for _, c := range inv.Clusters {
+		c.Tags = commonTags(c.Hosts)
 	}
 	if len(solo.Hosts) > 0 {
 		inv.Clusters = append(inv.Clusters, solo)
@@ -171,6 +175,24 @@ func MatchHost(h *Host, q string) bool {
 		hay += " #" + strings.ToLower(t)
 	}
 	return strings.Contains(hay, q)
+}
+
+// commonTags renvoie les tags présents sur tous les hôtes, dans l'ordre du premier.
+func commonTags(hosts []*Host) []string {
+	if len(hosts) == 0 {
+		return nil
+	}
+	var out []string
+	for _, t := range hosts[0].Tags {
+		all := true
+		for _, h := range hosts[1:] {
+			all = all && contains(h.Tags, t)
+		}
+		if all && !contains(out, t) {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 func contains(list []string, s string) bool {

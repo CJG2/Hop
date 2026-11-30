@@ -40,6 +40,10 @@ Host db1
 Host bastion-prod
     HostName 10.0.0.9
 
+# hop: cluster=-
+Host ssh-nova-rec9
+    HostName 10.200.1.250
+
 # hop: tags=outils,perso
 Host github.com
     User git
@@ -66,7 +70,7 @@ func TestBuild(t *testing.T) {
 	want := map[string][]string{
 		"nova-prod": {"ssh-nova-prod1", "ssh-nova-prod2", "bastion-prod"},
 		"nova-rec":  {"ssh-nova-rec1", "ssh-nova-rec2"},
-		SoloName: {"VM-OPS-PROD", "ssh-static", "ssh-ex-n8n", "db1", "github.com"},
+		SoloName: {"VM-OPS-PROD", "ssh-static", "ssh-ex-n8n", "db1", "ssh-nova-rec9", "github.com"},
 	}
 	if got := names(inv); !reflect.DeepEqual(got, want) {
 		t.Fatalf("regroupement = %v\nattendu %v", got, want)
@@ -78,17 +82,18 @@ func TestBuild(t *testing.T) {
 	if !reflect.DeepEqual(order, []string{"nova-prod", "nova-rec", SoloName}) {
 		t.Fatalf("ordre = %v (« sans cluster » doit être dernier)", order)
 	}
-	if !reflect.DeepEqual(inv.Clusters[0].Tags, []string{"prod"}) {
+	// Tags d'un cluster = tags communs à tous ses nœuds (bastion-prod est seul à avoir #prod).
+	if len(inv.Clusters[0].Tags) != 0 {
 		t.Errorf("tags de nova-prod = %v", inv.Clusters[0].Tags)
 	}
-	if inv.RealClusters() != 2 || len(inv.Hosts()) != 10 {
+	if inv.RealClusters() != 2 || len(inv.Hosts()) != 11 {
 		t.Errorf("compte : %d clusters, %d hôtes", inv.RealClusters(), len(inv.Hosts()))
 	}
 	static := inv.Clusters[2].Hosts[1]
 	if static.User != "carlos" || static.PortOrDefault() != "22" || static.Line != 5 {
 		t.Errorf("valeurs par défaut : %+v", static)
 	}
-	if gh := inv.Clusters[2].Hosts[4]; gh.Addr() != "github.com" {
+	if gh := inv.Clusters[2].Hosts[5]; gh.Addr() != "github.com" {
 		t.Errorf("Addr sans HostName = %q", gh.Addr())
 	}
 }
@@ -109,7 +114,7 @@ func TestStem(t *testing.T) {
 func TestMatch(t *testing.T) {
 	inv := build(t)
 	prod, rec, solo := inv.Clusters[0], inv.Clusters[1], inv.Clusters[2]
-	gh := solo.Hosts[4]
+	gh := solo.Hosts[5]
 	novaRec1 := rec.Hosts[0]
 
 	for _, tc := range []struct {
@@ -130,8 +135,12 @@ func TestMatch(t *testing.T) {
 			t.Errorf("MatchHost(%s, %q) = %v", tc.h.Alias, tc.q, got)
 		}
 	}
-	if !MatchCluster(prod, "nova-pr") || !MatchCluster(prod, "#prod") || MatchCluster(rec, "#prod") {
+	rec.Tags = []string{"recette"}
+	if !MatchCluster(prod, "nova-pr") || !MatchCluster(rec, "#rec") || MatchCluster(prod, "#prod") {
 		t.Error("MatchCluster nom/tag")
+	}
+	if !MatchHost(prod.Hosts[2], "#prod") {
+		t.Error("le tag propre à bastion-prod se cherche sur l'hôte")
 	}
 	if MatchCluster(solo, "sans") {
 		t.Error("« sans cluster » ne doit pas être trouvé par la recherche")

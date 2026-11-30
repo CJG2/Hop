@@ -21,6 +21,7 @@ import (
 
 	"github.com/CJG2/Hop/internal/docker"
 	"github.com/CJG2/Hop/internal/inventory"
+	"github.com/CJG2/Hop/internal/manage"
 	"github.com/CJG2/Hop/internal/probe"
 	"github.com/CJG2/Hop/internal/remote"
 	"github.com/CJG2/Hop/internal/sshconfig"
@@ -56,16 +57,16 @@ func main() {
 }
 
 func run(path string) error {
-	cfg, err := sshconfig.Load(path, sshconfig.Options{})
-	if err != nil {
-		return err
-	}
 	dir, err := state.Dir()
 	if err != nil {
 		return err
 	}
+	mgr, err := manage.Open(path, sshconfig.Options{}, filepath.Join(dir, "backups"), localUser())
+	if err != nil {
+		return err
+	}
 	home, _ := os.UserHomeDir()
-	inv := inventory.Build(cfg.Hosts(), localUser())
+	inv := mgr.Inventory()
 	r := remote.New(filepath.Join(dir, "cm"))
 
 	var saveErr error
@@ -82,15 +83,17 @@ func run(path string) error {
 			}
 			return sshCommand(r.Exec(alias, sudo, id))
 		},
-		Cache:      docker.LoadCache(dir),
-		AutoDocker: true,
-		Home:       home,
-		OnError:    func(err error) { saveErr = err },
+		Cache:       docker.LoadCache(dir),
+		AutoDocker:  true,
+		Manager:     mgr,
+		DefaultUser: localUser(),
+		Home:        home,
+		OnError:     func(err error) { saveErr = err },
 	})
 	if _, err := tea.NewProgram(m).Run(); err != nil {
 		return err
 	}
-	for _, w := range cfg.Warnings {
+	for _, w := range mgr.Config().Warnings {
 		fmt.Fprintln(os.Stderr, "hop : attention :", w)
 	}
 	if saveErr != nil {

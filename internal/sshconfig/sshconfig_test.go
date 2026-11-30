@@ -328,6 +328,20 @@ func TestSave(t *testing.T) {
 		t.Fatal("le fichier modifié ailleurs ne doit pas être écrasé")
 	}
 
+	// ~/.ssh/config : la sauvegarde n'est pas un fichier caché.
+	sshCfg := filepath.Join(home, ".ssh", "vrai")
+	write(t, sshCfg, "Host z\n")
+	f := Parse(sshCfg, []byte("Host z\n"))
+	if err := f.SetOption("z", "User", "u"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Save(opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(backups, "ssh_vrai.20261130-143005.000")); err != nil {
+		t.Errorf("sauvegarde visible attendue : %v", err)
+	}
+
 	if err := Parse(real, nil).Save(SaveOptions{}); err == nil {
 		t.Error("BackupDir doit être obligatoire")
 	}
