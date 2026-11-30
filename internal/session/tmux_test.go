@@ -333,6 +333,28 @@ func TestCtrlDigit(t *testing.T) {
 	if got := tm.current(t); got != "1 a" {
 		t.Fatalf("Ctrl+1 : %q", got)
 	}
+	// Ctrl+→ / Ctrl+← : onglet suivant / précédent, en boucle (liste comprise).
+	keys("C-Right")
+	if got := tm.current(t); got != "2 b" {
+		t.Fatalf("Ctrl+→ depuis 1 : %q", got)
+	}
+	keys("C-Right")
+	if got := tm.current(t); got != "0 hop" {
+		t.Fatalf("Ctrl+→ depuis le dernier onglet : %q", got)
+	}
+	keys("C-Left")
+	if got := tm.current(t); got != "2 b" {
+		t.Fatalf("Ctrl+← depuis la liste : %q", got)
+	}
+	keys("C-Left")
+	if got := tm.current(t); got != "1 a" {
+		t.Fatalf("Ctrl+← depuis 2 : %q", got)
+	}
+	// Les flèches simples restent à la session.
+	keys("Left", "Right")
+	if got := tm.current(t); got != "1 a" {
+		t.Fatalf("les flèches seules ne changent pas d'onglet : %q", got)
+	}
 	keys("x", "Escape", "y", "Enter")
 	if got := tm.current(t); got != "1 a" {
 		t.Fatalf("Échap ne doit pas changer d'onglet : %q", got)

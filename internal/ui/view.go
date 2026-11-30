@@ -182,7 +182,7 @@ func (m *Model) keybar(w int) string {
 		keys = [][2]string{{"↑↓", "naviguer"}, {"→", "conteneurs"}, {"⏎", "connecter"}, {"/", "chercher"}, {"p", "ping"}, {"P", "tout pinger"},
 			{"a", "hôte"}, {"c", "cluster"}, {"e", "éditer"}, {"d", "supprimer"}, {"?", "aide"}}
 		if m.deps.Sessions != nil {
-			keys = append(keys, [2]string{"1…9", "onglet"}, [2]string{"Ctrl+G", "session"})
+			keys = append(keys, [2]string{"Ctrl+←→", "onglets"}, [2]string{"Ctrl+G", "session"})
 		}
 	}
 	if l := chips(keys, w); len(l) > 0 {
