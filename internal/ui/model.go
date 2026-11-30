@@ -78,6 +78,7 @@ type Sessions interface {
 	Open(key, kind, name string, argv []string) error
 	Count() int
 	Last() error
+	Select(n int) error // onglet n (1 = première session)
 	KillAll() error
 }
 
@@ -302,6 +303,8 @@ func (m *Model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.enter()
 	case "/":
 		m.searching = true
+	case "1", "2", "3", "4", "5", "6", "7", "8", "9", "!", "@", "#", "$", "%", "^", "&", "*", "(":
+		return m.selectTab(k)
 	case "?":
 		m.help = true
 	case "y":
@@ -526,4 +529,30 @@ func (m *Model) flash(text string) tea.Cmd {
 	m.toast = text
 	id := m.toastID
 	return tea.Tick(m.deps.ToastTTL, func(time.Time) tea.Msg { return toastDoneMsg{id: id} })
+}
+
+// tabKeys : Maj+chiffre donne le chiffre en AZERTY, et ces symboles en QWERTY.
+const tabKeys = "!@#$%^&*("
+
+// selectTab ouvre l'onglet n depuis la liste (Maj+n). Dans une session, ces touches
+// restent au shell distant : on y passe par Ctrl+G puis Maj+n, ou Alt+n.
+func (m *Model) selectTab(k tea.KeyPressMsg) tea.Cmd {
+	if m.deps.Sessions == nil {
+		return nil
+	}
+	key := k.Text
+	if key == "" {
+		key = k.String()
+	}
+	n := strings.IndexAny(tabKeys, key) + 1
+	if key >= "1" && key <= "9" {
+		n = int(key[0] - '0')
+	}
+	if n <= 0 {
+		return nil
+	}
+	if err := m.deps.Sessions.Select(n); err != nil {
+		return m.flash(errMessage(err))
+	}
+	return nil
 }

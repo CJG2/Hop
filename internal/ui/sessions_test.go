@@ -2,6 +2,8 @@ package ui
 
 import (
 	"errors"
+	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -10,11 +12,12 @@ import (
 )
 
 type fakeSessions struct {
-	opened []string // « clé | nom | argv[0] »
-	keys   map[string]bool
-	last   int
-	killed bool
-	fail   error
+	opened   []string // « clé | nom | argv[0] »
+	keys     map[string]bool
+	last     int
+	killed   bool
+	selected []int
+	fail     error
 }
 
 func (s *fakeSessions) Open(key, kind, name string, argv []string) error {
@@ -28,8 +31,15 @@ func (s *fakeSessions) Open(key, kind, name string, argv []string) error {
 	s.opened = append(s.opened, key+" | "+kind+" "+name+" | "+argv[0])
 	return nil
 }
-func (s *fakeSessions) Count() int     { return len(s.keys) }
-func (s *fakeSessions) Last() error    { s.last++; return nil }
+func (s *fakeSessions) Count() int  { return len(s.keys) }
+func (s *fakeSessions) Last() error { s.last++; return nil }
+func (s *fakeSessions) Select(n int) error {
+	if n > len(s.keys) {
+		return errors.New("pas d’onglet " + strconv.Itoa(n))
+	}
+	s.selected = append(s.selected, n)
+	return nil
+}
 func (s *fakeSessions) KillAll() error { s.killed = true; return nil }
 
 func withSessions(t *testing.T) (*fixture, *fakeSessions) {
@@ -154,5 +164,33 @@ func TestHelpFitsAndScrolls(t *testing.T) {
 	f.press("esc")
 	if f.m.help || f.m.helpOff != 0 {
 		t.Fatal("Esc ferme l'aide et remet le défilement à zéro")
+	}
+}
+
+func TestShiftNumberSelectsTab(t *testing.T) {
+	f, s := withSessions(t)
+	f.run(f.press("enter"))      // onglet 1 : ssh-nova-prod1
+	f.run(f.press("j", "enter")) // onglet 2 : ssh-nova-prod2
+	f.press("2")                 // Maj+2 en AZERTY
+	f.press("@")                 // Maj+2 en QWERTY
+	f.press("1")
+	if fmt.Sprint(s.selected) != "[2 2 1]" {
+		t.Fatalf("onglets choisis = %v", s.selected)
+	}
+	// Onglet inexistant : on le dit.
+	f.m.Update(keyMsg("7"))
+	if !strings.Contains(f.m.toast, "Pas d’onglet 7") {
+		t.Fatalf("toast = %q", f.m.toast)
+	}
+	// Dans la recherche, les chiffres s'écrivent (IP…), ils ne changent pas d'onglet.
+	f.press("/")
+	f.typeText("10.200.0.19")
+	if len(s.selected) != 3 || f.m.query != "10.200.0.19" {
+		t.Fatalf("recherche : %v %q", s.selected, f.m.query)
+	}
+	// Sans tmux, les chiffres ne font rien.
+	g := newFixture(t)
+	if cmd := g.press("2"); cmd != nil {
+		t.Fatal("sans sessions, Maj+n ne fait rien")
 	}
 }

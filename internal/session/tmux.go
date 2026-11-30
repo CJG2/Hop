@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -113,6 +114,14 @@ func (t *Tmux) Count() int {
 		return 0
 	}
 	return len(ws)
+}
+
+// Select affiche l'onglet n (1 = première session). Erreur s'il n'existe pas.
+func (t *Tmux) Select(n int) error {
+	if _, err := t.run("select-window", "-t", Name+":"+strconv.Itoa(n)); err != nil {
+		return fmt.Errorf("pas d’onglet %d", n)
+	}
+	return nil
 }
 
 // Last revient à la dernière session affichée.
@@ -276,7 +285,7 @@ set -g status-interval 0
 set -g status-style "bg=#0c0d10,fg=#8b919c"
 set -g status-left ""
 set -g status-right-length 60
-set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},Esc ou Ctrl+G revenir à la session,Ctrl+G liste des hôtes} "
+set -g status-right "#[fg=#8b919c]#{?#{==:#W,hop},Maj+1…9 onglet · Esc ou Ctrl+G revenir à la session,Ctrl+G liste des hôtes · Alt+1…9 onglet} "
 set -g window-status-separator "#[fg=#2c2f36]│"
 set -g window-status-format "#[fg=#8b919c]#{?#{==:#W,hop}, ◆ hop , #I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#8b919c] #W }"
 set -g window-status-current-format "#[bg=#121316]#[fg=#f3f4f6]#[bold]#{?#{==:#W,hop}, #[fg=#2bb3d9]◆#[fg=#f3f4f6] hop , #[fg=#8b919c]#I #[fg=#{@hop_icolor}]#{@hop_icon}#[fg=#f3f4f6] #W }#[default]"

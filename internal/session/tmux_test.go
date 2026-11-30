@@ -209,3 +209,23 @@ func TestTrueColor(t *testing.T) {
 		t.Error("RGB seulement si le terminal l'affiche")
 	}
 }
+
+func TestSelect(t *testing.T) {
+	tm, conf := realTmux(t)
+	tm.mustRun(t, "-f", conf, "new-session", "-d", "-s", Name, "-n", Name, "--", "sleep", "300")
+	for _, k := range []string{"a", "b"} {
+		if err := tm.Open("host:"+k, "host", k, []string{"sleep", "300"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tm.mustRun(t, "select-window", "-t", Name+":=hop")
+	if err := tm.Select(2); err != nil || tm.current(t) != "2 b" {
+		t.Fatalf("Select(2) : %v, courant=%q", err, tm.current(t))
+	}
+	if err := tm.Select(1); err != nil || tm.current(t) != "1 a" {
+		t.Fatalf("Select(1) : %v, courant=%q", err, tm.current(t))
+	}
+	if err := tm.Select(5); err == nil || err.Error() != "pas d’onglet 5" {
+		t.Fatalf("onglet inexistant : %v", err)
+	}
+}
