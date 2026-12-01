@@ -143,7 +143,7 @@ func (fl formField) placeholder() string {
 	return fl.hint
 }
 
-// rangePreview montre les hôtes que la plage d'IP va créer (comme le prototype).
+// rangePreview montre les hôtes que la plage d'IP va créer.
 func (m *Model) rangePreview() []string {
 	f := m.form
 	ips, err := manage.ParseRange(f.get("range"))

@@ -13,7 +13,7 @@ import (
 // Les panneaux ont un cadre (2 lignes) : la liste affiche m.h-7 lignes.
 const chromeRows = 1 + 3 + 1 + 2
 
-// Marge latérale, comme le padding du prototype.
+// Marge latérale de l'écran.
 const margin = 1
 
 func (m *Model) listHeight() int { return max(1, m.h-chromeRows) }
@@ -77,7 +77,7 @@ func (m *Model) listBorder() color.Color {
 }
 
 // leftWidth : l'arbre prend la place dont il a besoin, entre 40 % et 52 % (proportions
-// du prototype : 1,08 pour la liste, 1 pour le détail).
+// voulues : 1,08 pour la liste, 1 pour le détail).
 func (m *Model) leftWidth() int {
 	longest := 0
 	for _, h := range m.inv.Hosts() {

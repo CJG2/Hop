@@ -5,10 +5,7 @@ Docker, entièrement au clavier.** Hop lit tes hôtes dans `~/.ssh/config`, les 
 montre les conteneurs qui tournent sur chaque nœud et ouvre chaque session dans un onglet : on
 passe d'un serveur à l'autre, ou dans un conteneur, sans jamais faire `exit`.
 
-![Aperçu de Hop](docs/preview.png)
-
-Le comportement et le design de référence sont décrits par `hop-prototype.html`, une maquette
-interactive à ouvrir dans un navigateur.
+![Aperçu de Hop](docs/preview.jpg)
 
 ## Fonctionnalités
 
@@ -234,7 +231,7 @@ Fichiers de `internal/ui` :
 | `feedback.go` | messages et presse-papiers |
 | `layout.go` · `chrome.go` | mise en page · en-tête, recherche, filtres, barre de touches |
 | `tree_view.go` · `detail_view.go` · `containers_view.go` · `modal.go` | rendu de l'arbre · du détail · des conteneurs · des fenêtres |
-| `theme.go` · `widgets.go` · `rowstyle.go` · `format.go` | couleurs du prototype · cadres et pastilles · couleurs d'une ligne · mise en forme du texte |
+| `theme.go` · `widgets.go` · `rowstyle.go` · `format.go` | couleurs du thème · cadres et pastilles · couleurs d'une ligne · mise en forme du texte |
 | `rows.go` | lignes de l'arbre et filtre (logique pure) |
 
 Les tests de `internal/session` utilisent un vrai tmux, sur un socket isolé.

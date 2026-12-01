@@ -63,7 +63,7 @@ func box(lines []string, w, h int, border, bg color.Color) []string {
 	return append(out, b.Render("╰"+strings.Repeat("─", w+2)+"╯"))
 }
 
-// chip affiche une touche comme dans le prototype : fond gris, texte clair.
+// chip affiche une touche en pastille : fond gris, texte clair.
 func chip(k string) string {
 	return lipgloss.NewStyle().Foreground(colKeyChip).Background(colBorder).Render(" " + k + " ")
 }

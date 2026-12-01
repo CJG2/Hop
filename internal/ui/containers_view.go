@@ -136,7 +136,7 @@ func ctrName(k docker.Container) string {
 	return k.Part
 }
 
-// ctrLine : pastille, nom, premier port (+n), ancienneté — comme le prototype.
+// ctrLine : pastille, nom, premier port (+n), ancienneté.
 func ctrLine(k docker.Container, w, maxName int, active, passive bool) string {
 	p := palette(active || passive, passive && !active)
 	dot := colGreen

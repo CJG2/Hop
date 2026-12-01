@@ -59,7 +59,7 @@ set -g remain-on-exit off
 set -g detach-on-destroy on
 set -g allow-rename off
 set -g automatic-rename off
-# Fond et texte du prototype, pour la liste comme pour les sessions.
+# Fond et texte du thème de Hop, pour la liste comme pour les sessions.
 set -g window-style "bg=#121316,fg=#d6d8dc"
 set -g window-active-style "bg=#121316,fg=#d6d8dc"
 
@@ -87,7 +87,7 @@ bind-key -T copy-mode NPage send-keys -X page-down
 bind-key -T copy-mode Up send-keys -X scroll-up
 bind-key -T copy-mode Down send-keys -X scroll-down
 
-# Barre d'onglets en haut, comme le prototype : « ◆ hop » puis « 1 ● ssh-nova-rec1 ».
+# Barre d'onglets en haut : « ◆ hop » puis « 1 ● ssh-nova-rec1 ».
 # Masquée tant qu'il n'y a pas de session (les crochets la montrent ou la cachent).
 set -g status off
 set-hook -g window-linked 'if-shell -F "#{>:#{session_windows},1}" "set-option status on" "set-option status off"'

@@ -34,7 +34,7 @@ func (r row) key() string {
 	return "h:" + strings.ToLower(r.h.Alias)
 }
 
-// buildRows calcule les lignes visibles, comme view() dans le prototype :
+// buildRows calcule les lignes visibles de l'arbre :
 //   - sans recherche, les clusters repliés cachent leurs hôtes ;
 //   - avec une recherche, un cluster trouvé (nom ou #tag) montre tous ses hôtes,
 //     sinon seuls les hôtes trouvés sont montrés, sous leur cluster déplié ;

@@ -10,7 +10,7 @@ import (
 	"github.com/CJG2/Hop/internal/probe"
 )
 
-// fakePing : les 10.88.x sont injoignables (comme dans le prototype), le reste répond en 12 ms.
+// fakePing : les 10.88.x sont injoignables, le reste répond en 12 ms.
 func fakePing(host, _ string) probe.Result {
 	if strings.HasPrefix(host, "10.88.") {
 		return probe.Result{Reason: "délai dépassé"}

@@ -7,7 +7,7 @@ import (
 	"charm.land/lipgloss/v2"
 )
 
-// Fonds du prototype.
+// Fonds du thème.
 var (
 	colBg          = lipgloss.Color("#121316") // fond du terminal
 	colBoxBg       = lipgloss.Color("#0c0d10") // boîtes (conteneurs, nœuds, champs, aperçu)
@@ -29,7 +29,7 @@ func bgSeq(c color.Color) string {
 	return fmt.Sprintf("\x1b[48;2;%d;%d;%dm", r>>8, g>>8, b>>8)
 }
 
-// Palette du prototype : thème sombre, accent cyan.
+// Palette : thème sombre, accent cyan.
 var (
 	colAccent  = lipgloss.Color("#2bb3d9")
 	colSky     = lipgloss.Color("#7dd3fc")

@@ -157,7 +157,7 @@ func ms(d time.Duration) string {
 	return strconv.Itoa(int(d.Round(time.Millisecond)/time.Millisecond)) + " ms"
 }
 
-// reachSum résume un groupe d'hôtes, comme reachSum() dans le prototype.
+// reachSum résume la joignabilité d'un groupe d'hôtes : « ● 3/4 joignables »…
 func (m *Model) reachSum(hosts []*inventory.Host) (string, color.Color) {
 	n, up, down, pend := len(hosts), 0, 0, 0
 	for _, h := range hosts {

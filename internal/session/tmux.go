@@ -72,7 +72,7 @@ func (t *Tmux) windows() ([]window, error) {
 	return ws, nil
 }
 
-// Icônes d'onglet par type de session, et leur couleur (comme le prototype).
+// Icônes d'onglet par type de session, et leur couleur.
 var icons = map[string][2]string{
 	"host": {"●", "#4ade80"},
 	"exec": {"▣", "#7dd3fc"},

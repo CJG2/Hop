@@ -80,7 +80,7 @@ func (m *Model) searchRow(w int) []string {
 	return out
 }
 
-// keybar : les raccourcis du moment, en pastilles (comme la barre du prototype).
+// keybar : les raccourcis du moment, en pastilles.
 func (m *Model) keybar(w int) string {
 	var keys [][2]string
 	switch {
