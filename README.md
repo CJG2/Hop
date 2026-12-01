@@ -5,28 +5,7 @@ Docker, entièrement au clavier.** Hop lit tes hôtes dans `~/.ssh/config`, les 
 montre les conteneurs qui tournent sur chaque nœud et ouvre chaque session dans un onglet : on
 passe d'un serveur à l'autre, ou dans un conteneur, sans jamais faire `exit`.
 
-```
-◆ hop  7 hôtes · 2 clusters · 19 conteneurs · 5/7 joignables                                    ? aide
-╭─────────────────────────────────────────────────────╮ ╭────────╮ ╭──────────────╮ ╭────────────────╮
-│ /  chercher : hôte, cluster, IP, conteneur, image … │ │ Tous 7 │ │ Joignables 5 │ │ Injoignables 2 │
-╰─────────────────────────────────────────────────────╯ ╰────────╯ ╰──────────────╯ ╰────────────────╯
-╭───────────────────────────────────────────────────╮ ╭──────────────────────────────────────────────╮
-│ ▾ nova-prod · 2 hôtes               ● 2/2 joignables │ │ nova-rec ›                                      │
-│   ● ssh-nova-prod1        10.200.0.193  12 ms        │ │ ssh-nova-rec1  ● joignable · 12 ms              │
-│   ● ssh-nova-prod2        10.200.0.194  12 ms        │ │ ec2-user@10.200.1.209:22 · vu jamais · #rec… │
-│ ▾ nova-rec · 2 hôtes  #recette      ● 2/2 joignables │ │                                              │
-│   ● ssh-nova-rec1         10.200.1.209  12 ms        │ │ ▾ Conteneurs Docker (19)     à l’instant · r │
-│   ● ssh-nova-rec2         10.200.1.210  12 ms        │ │ ╭──────────────────────────────────────────╮ │
-│ ▾ sans cluster · 3 hôtes         ● 1/3 joignables │ │ │ kibana #recette           7.3.1 · rév. 9 │ │
-│   ● VM-OPS-PROD        10.88.7.80    injoignable  │ │ │   ▣ kibana      32786→5601         8 min │ │
-│   ● ssh-static         10.88.7.71    injoignable  │ │ │ iam-v2 #recette         v1.0.2 · rév. 43 │ │
-│   ● github.com         github.com    12 ms        │ │ ╰──────────────────────────────────────────╯ │
-│                                                   │ │                                              │
-│                                                   │ │  ⏎  connecter   →  conteneurs   r  docker ps │
-│                                                   │ │  p  ping   e  éditer   d  supprimer          │
-╰───────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────╯
- ↑↓  naviguer   →  conteneurs   ⏎  connecter   /  chercher   p  ping   P  tout pinger   a  hôte
-```
+![Aperçu de Hop](docs/preview.png)
 
 Le comportement et le design de référence sont décrits par `hop-prototype.html`, une maquette
 interactive à ouvrir dans un navigateur.
@@ -43,6 +22,18 @@ interactive à ouvrir dans un navigateur.
   à la fermeture du terminal.
 - **Gestion au clavier** : ajouter, éditer, déplacer ou supprimer hôtes et clusters, sans jamais
   abîmer `~/.ssh/config`, qui reste la source de vérité.
+
+## Technologies
+
+| | |
+|---|---|
+| Langage | [Go](https://go.dev) 1.27 — un seul binaire, sans dépendance à l'exécution |
+| Interface | [Bubble Tea v2](https://github.com/charmbracelet/bubbletea) (architecture Elm) et [Lip Gloss v2](https://github.com/charmbracelet/lipgloss) (styles, cadres, calques) |
+| Couleurs et texte | [colorprofile](https://github.com/charmbracelet/colorprofile) (couleurs 24 bits) · [x/ansi](https://github.com/charmbracelet/x) (largeur et troncature du texte) |
+| Connexions | OpenSSH du système, avec connexions partagées (ControlMaster) |
+| Onglets | [tmux](https://github.com/tmux/tmux), sur un serveur dédié à Hop |
+| Conteneurs | Docker via SSH (`docker ps` / `exec` / `logs`), labels de l'agent AWS ECS |
+| Tests | `go test`, tests à frappes réelles sur un vrai tmux |
 
 ## Installation
 
