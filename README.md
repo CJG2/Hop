@@ -1,9 +1,9 @@
 # hop
 
-**Client SSH en TUI, entièrement au clavier, pensé pour remplacer
-[sshm](https://github.com/gu1llaum-3/sshm).** Hop lit tes hôtes dans `~/.ssh/config`, les range
-en clusters, montre les conteneurs Docker qui tournent dessus et ouvre chaque session dans un
-onglet : on passe d'un nœud à l'autre, ou dans un conteneur, sans jamais faire `exit`.
+**Le client SSH qui organise tes serveurs en clusters et t'emmène jusque dans leurs conteneurs
+Docker, entièrement au clavier.** Hop lit tes hôtes dans `~/.ssh/config`, les regroupe en clusters,
+montre les conteneurs qui tournent sur chaque nœud et ouvre chaque session dans un onglet : on
+passe d'un serveur à l'autre, ou dans un conteneur, sans jamais faire `exit`.
 
 ```
 ◆ hop  7 hôtes · 2 clusters · 19 conteneurs · 5/7 joignables                                    ? aide
@@ -31,17 +31,18 @@ onglet : on passe d'un nœud à l'autre, ou dans un conteneur, sans jamais faire
 Le comportement et le design de référence sont décrits par `hop-prototype.html`, une maquette
 interactive à ouvrir dans un navigateur.
 
-## Pourquoi
+## Fonctionnalités
 
-sshm ne cherche que les hôtes de premier niveau, oblige à `exit` puis à relancer pour changer de
-cluster, et rend l'ajout ou la modification d'un hôte peu pratique. Hop garde son esprit
-(`~/.ssh/config` comme source de vérité, connexion rapide) et ajoute :
-
-- une **hiérarchie cluster › nœud › conteneurs Docker**, groupés par service ECS ;
-- une **recherche unique** sur les hôtes, IP, tags, utilisateurs, conteneurs et images ;
-- le **ping** des hôtes et des clusters (« 3/4 joignables ») ;
-- des **onglets de sessions** : on revient à la liste sans fermer la session ;
-- l'**ajout, l'édition et la suppression** d'hôtes et de clusters, au clavier, sans casser le fichier.
+- **Clusters › nœuds › conteneurs** : tes hôtes sont regroupés en clusters, et les conteneurs
+  Docker de chaque nœud sont listés par service ECS.
+- **Une seule recherche** pour tout retrouver : hôte, cluster, IP, `#tag`, `@user`, conteneur ou
+  image. Un conteneur trouvé s'ouvre directement.
+- **État du parc en un coup d'œil** : ping des hôtes et des clusters (« 3/4 joignables »), filtre
+  joignables / injoignables.
+- **Sessions en onglets** : on revient à la liste sans fermer la session, et les sessions survivent
+  à la fermeture du terminal.
+- **Gestion au clavier** : ajouter, éditer, déplacer ou supprimer hôtes et clusters, sans jamais
+  abîmer `~/.ssh/config`, qui reste la source de vérité.
 
 ## Installation
 
@@ -135,7 +136,7 @@ transmettent pas (voir [Dépannage](#dépannage)).
 ## Ta configuration SSH
 
 - **`~/.ssh/config` et ses `Include` restent la source de vérité.** Hop écrit des blocs `Host`
-  standards : `ssh`, `scp` et sshm continuent de fonctionner.
+  standards : `ssh`, `scp` et tous les outils qui lisent `~/.ssh/config` continuent de fonctionner.
 - **Clusters déduits du suffixe numérique** : `ssh-nova-prod1…4` → `nova-prod`, à partir de 2 hôtes.
   Les autres hôtes vont dans « sans cluster ».
 - **Commentaire Hop** au-dessus d'un bloc pour forcer un cluster ou ajouter des tags :
